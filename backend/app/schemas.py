@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime, time
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -77,3 +77,31 @@ class NotificationResponse(BaseModel):
     type: str
     is_read: bool
     created_at: datetime
+
+
+class TaskCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    due_date: date
+    due_time: time | None = None
+    color: str = Field(default="mint", pattern="^(mint|blue|violet|peach)$")
+
+
+class TaskUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    due_date: date | None = None
+    due_time: time | None = None
+    completed: bool | None = None
+    color: str | None = Field(default=None, pattern="^(mint|blue|violet|peach)$")
+
+
+class TaskResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    due_date: date
+    due_time: time | None
+    completed: bool
+    color: str
+    created_at: datetime
+    updated_at: datetime
