@@ -12,6 +12,7 @@ import {
   Gem,
   Heart,
   House,
+  Info,
   Leaf,
   ListChecks,
   LogOut,
@@ -23,7 +24,9 @@ import {
   UserRound,
   Sun,
   Moon,
+  Pencil,
   Trash2,
+  Undo2,
   Zap,
   X,
 } from 'lucide-react'
@@ -34,6 +37,22 @@ import './App.css'
 const DEFAULT_PREFERENCES = { dark_theme: false, streak_emoji: '🔥' }
 const BROWSER_IDLE_TIMEOUT_MS = 10 * 60 * 1000
 const LAST_ACTIVITY_STORAGE_KEY = 'ninaivodu_last_activity'
+const SUPPORT_UPI_URL = `upi://pay?${new URLSearchParams({
+  pa: 'sanji232005@okaxis',
+  pn: 'Sanjii',
+  cu: 'INR',
+  tn: 'Support Ninaivodu developer',
+})}`
+const CONFETTI_COLORS = ['#2d6a66', '#e9b872', '#d98272', '#8a9b70', '#9c85bd']
+const CONFETTI_PIECES = Array.from({ length: 48 }, (_, index) => ({
+  key: index,
+  style: {
+    '--confetti-x': `${(index * 37) % 101}%`,
+    '--confetti-delay': `${(index % 9) * 0.035}s`,
+    '--confetti-color': CONFETTI_COLORS[index % CONFETTI_COLORS.length],
+    '--confetti-rotation': `${(index * 53) % 360}deg`,
+  },
+}))
 const STREAK_ICON_OPTIONS = [
   { value: '🔥', label: 'Flame', Icon: Flame },
   { value: '⭐', label: 'Star', Icon: Star },
@@ -75,6 +94,186 @@ function getStreakIconOption(value) {
 function StreakIcon({ value, size = 15 }) {
   const Icon = getStreakIconOption(value).Icon
   return <Icon size={size} strokeWidth={2.25} aria-hidden="true" />
+}
+
+function drawNoteStrokes(canvas, strokes, textItems) {
+  const context = canvas?.getContext('2d')
+  if (!context) return
+  context.clearRect(0, 0, canvas.width, canvas.height)
+  context.lineCap = 'round'
+  context.lineJoin = 'round'
+
+  strokes.forEach((stroke) => {
+    if (!stroke.points.length) return
+    const first = stroke.points[0]
+    context.beginPath()
+    context.strokeStyle = stroke.color
+    context.fillStyle = stroke.color
+    context.lineWidth = Math.max(1, stroke.width * canvas.height)
+    context.moveTo(first.x * canvas.width, first.y * canvas.height)
+    if (stroke.points.length === 1) {
+      context.lineTo(first.x * canvas.width + 0.1, first.y * canvas.height + 0.1)
+    } else {
+      stroke.points.slice(1).forEach((point) => {
+        context.lineTo(point.x * canvas.width, point.y * canvas.height)
+      })
+    }
+    context.stroke()
+  })
+
+  textItems.forEach((item) => {
+    const fontSize = Math.max(14, item.font_size * canvas.height)
+    const x = item.x * canvas.width
+    context.font = `600 ${fontSize}px "Manrope Variable", sans-serif`
+    context.textBaseline = 'top'
+    context.fillStyle = item.color
+    context.fillText(item.text, x, item.y * canvas.height, canvas.width - x)
+  })
+}
+
+function DrawingCanvas({ strokes, textItems, onChange, onTextChange }) {
+  const canvasRef = useRef(null)
+  const activeStrokeRef = useRef(null)
+  const textInputRef = useRef(null)
+  const activeTextRef = useRef(null)
+  const [textMode, setTextMode] = useState(false)
+  const [editingText, setEditingText] = useState(null)
+
+  useEffect(() => {
+    drawNoteStrokes(canvasRef.current, strokes, textItems)
+  }, [strokes, textItems])
+
+  const focusTextInput = useCallback((element) => {
+    textInputRef.current = element
+    if (element) element.focus()
+  }, [])
+
+  function getPoint(event) {
+    const rect = event.currentTarget.getBoundingClientRect()
+    return {
+      x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+    }
+  }
+
+  function startStroke(event) {
+    if (event.button !== 0) return
+    if (textMode) {
+      const point = getPoint(event)
+      const position = { x: Math.min(point.x, 0.72), y: Math.min(point.y, 0.89) }
+      const textDraft = { ...position, text: '' }
+      activeTextRef.current = textDraft
+      setEditingText(textDraft)
+      setTextMode(false)
+      event.preventDefault()
+      return
+    }
+    const stroke = { color: '#20211f', width: 0.012, points: [getPoint(event)] }
+    activeStrokeRef.current = { pointerId: event.pointerId, stroke }
+    event.currentTarget.setPointerCapture(event.pointerId)
+    drawNoteStrokes(event.currentTarget, [...strokes, stroke])
+    event.preventDefault()
+  }
+
+  function continueStroke(event) {
+    const active = activeStrokeRef.current
+    if (!active || active.pointerId !== event.pointerId) return
+    active.stroke.points.push(getPoint(event))
+    drawNoteStrokes(event.currentTarget, [...strokes, active.stroke])
+    event.preventDefault()
+  }
+
+  function finishStroke(event) {
+    const active = activeStrokeRef.current
+    if (!active || active.pointerId !== event.pointerId) return
+    activeStrokeRef.current = null
+    onChange([...strokes, active.stroke])
+  }
+
+  function changeText(event) {
+    if (!activeTextRef.current) return
+    const textDraft = { ...activeTextRef.current, text: event.target.value }
+    activeTextRef.current = textDraft
+    setEditingText(textDraft)
+  }
+
+  function commitText() {
+    const textDraft = activeTextRef.current
+    if (!textDraft) return
+    activeTextRef.current = null
+    setEditingText(null)
+    const text = textDraft.text.trim()
+    if (text) {
+      onTextChange([...textItems, {
+        ...textDraft,
+        text,
+        font_size: 0.06,
+        color: '#20211f',
+      }])
+    }
+  }
+
+  return (
+    <>
+      <button
+        className={`outline-button note-text-tool ${textMode ? 'active' : ''}`}
+        type="button"
+        aria-pressed={textMode}
+        onClick={() => setTextMode((current) => !current)}
+      >
+        <span className="note-a-icon" aria-hidden="true">A</span> Text
+      </button>
+      <div className="note-drawing-surface">
+        <canvas
+          ref={canvasRef}
+          className="note-drawing-canvas"
+          width={900}
+          height={420}
+          aria-label="Draw on this note"
+          onPointerDown={startStroke}
+          onPointerMove={continueStroke}
+          onPointerUp={finishStroke}
+          onPointerCancel={finishStroke}
+        />
+        {editingText && (
+          <input
+            ref={focusTextInput}
+            className="note-text-input"
+            style={{ left: `${editingText.x * 100}%`, top: `${editingText.y * 100}%` }}
+            type="text"
+            maxLength={500}
+            value={editingText.text}
+            onChange={changeText}
+            onBlur={commitText}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                event.currentTarget.blur()
+              } else if (event.key === 'Escape') {
+                activeTextRef.current = null
+                setEditingText(null)
+              }
+            }}
+            placeholder="Type here"
+            aria-label="Text to add to drawing"
+          />
+        )}
+      </div>
+    </>
+  )
+}
+
+function ConfettiCelebration() {
+  return (
+    <div className="confetti-overlay" aria-live="polite">
+      {CONFETTI_PIECES.map(({ key, style }) => (
+        <span className="confetti-piece" key={key} style={style} aria-hidden="true" />
+      ))}
+      <span className="confetti-announcement" role="status">
+        All of today&apos;s tasks are complete!
+      </span>
+    </div>
+  )
 }
 
 function UserAvatar({ user, className = '' }) {
@@ -148,6 +347,7 @@ function Sidebar({ view, setView, openAdd, user }) {
     { id: 'daily', label: 'Daily tasks', icon: ListChecks },
     { id: 'planner', label: 'Planner', icon: CalendarDays },
     { id: 'diary', label: 'Diary', icon: BookOpen },
+    { id: 'notes', label: 'Notes', icon: Pencil },
     { id: 'profile', label: 'My profile', icon: UserRound, mobileOnly: true },
   ]
 
@@ -528,6 +728,233 @@ function DiaryPage({ entries, today, onSave, onDelete }) {
   )
 }
 
+function NoteEditor({ note, onSave, onDelete, onDirtyChange }) {
+  const [draft, setDraft] = useState(() => ({
+    title: note.title,
+    content: note.content,
+    drawing: note.drawing,
+    text_items: note.text_items || [],
+  }))
+  const [dirty, setDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [lastCanvasAction, setLastCanvasAction] = useState(
+    note.text_items?.length ? 'text' : 'stroke',
+  )
+
+  function updateDraft(field, value) {
+    setDraft((current) => ({ ...current, [field]: value }))
+    setDirty(true)
+    onDirtyChange(true)
+    setError('')
+  }
+
+  function undoCanvas() {
+    if (lastCanvasAction === 'text' && draft.text_items.length) {
+      updateDraft('text_items', draft.text_items.slice(0, -1))
+      return
+    }
+    if (draft.drawing.length) {
+      updateDraft('drawing', draft.drawing.slice(0, -1))
+      setLastCanvasAction('stroke')
+    } else if (draft.text_items.length) {
+      updateDraft('text_items', draft.text_items.slice(0, -1))
+      setLastCanvasAction('text')
+    }
+  }
+
+  async function saveNote(event) {
+    event.preventDefault()
+    if (saving) return
+    setSaving(true)
+    setError('')
+    try {
+      await onSave(note.id, draft)
+      setDirty(false)
+      onDirtyChange(false)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function deleteNote() {
+    if (!window.confirm('Delete this note? This cannot be undone.')) return
+    setError('')
+    try {
+      await onDelete(note.id)
+      onDirtyChange(false)
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }
+
+  return (
+    <form className="notes-editor" onSubmit={saveNote}>
+      <div className="notes-editor-heading">
+        <div>
+          <p className="eyebrow">Your private workspace</p>
+          <h2>Edit note</h2>
+        </div>
+        <button
+          className="diary-delete"
+          type="button"
+          onClick={deleteNote}
+          aria-label="Delete note"
+        >
+          <Trash2 size={17} />
+        </button>
+      </div>
+      {error && <p className="error-message" role="alert">{error}</p>}
+      <label className="notes-field">
+        Title
+        <input
+          maxLength={200}
+          value={draft.title}
+          onChange={(event) => updateDraft('title', event.target.value)}
+          placeholder="Untitled note"
+        />
+      </label>
+      <section className="note-workspace" aria-label="Write and draw on your note">
+        <div className="notes-drawing-heading">
+          <div>
+            <h3>Write or draw</h3>
+            <p>Draw with your finger, stylus, or mouse. Choose the A text tool to type directly on the canvas.</p>
+          </div>
+          <div className="notes-drawing-actions">
+            <button
+              className="outline-button"
+              type="button"
+              onClick={undoCanvas}
+              disabled={!draft.drawing.length && !draft.text_items.length}
+            >
+              <Undo2 size={16} /> Undo
+            </button>
+            <button
+              className="outline-button"
+              type="button"
+              onClick={() => {
+                updateDraft('drawing', [])
+                updateDraft('text_items', [])
+                setLastCanvasAction('stroke')
+              }}
+              disabled={!draft.drawing.length && !draft.text_items.length}
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+        <DrawingCanvas
+          strokes={draft.drawing}
+          textItems={draft.text_items}
+          onChange={(drawing) => {
+            updateDraft('drawing', drawing)
+            setLastCanvasAction('stroke')
+          }}
+          onTextChange={(textItems) => {
+            updateDraft('text_items', textItems)
+            setLastCanvasAction('text')
+          }}
+        />
+      </section>
+      <div className="notes-editor-footer">
+        <span>{dirty ? 'Unsaved changes' : 'Saved'}{saving ? '…' : ''}</span>
+        <button className="primary-button" type="submit" disabled={!dirty || saving}>
+          <Save size={17} /> {saving ? 'Saving…' : 'Save note'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function NotesPage({ notes, onCreate, onSave, onDelete }) {
+  const [selectedId, setSelectedId] = useState(notes[0]?.id ?? null)
+  const selectedNote = notes.find((note) => note.id === selectedId) || notes[0] || null
+  const [dirty, setDirty] = useState(false)
+  const [error, setError] = useState('')
+
+  function selectNote(noteId) {
+    if (noteId === selectedNote?.id) return
+    if (dirty && !window.confirm('Discard your unsaved changes?')) return
+    setDirty(false)
+    setSelectedId(noteId)
+  }
+
+  async function createNote() {
+    if (dirty && !window.confirm('Discard your unsaved changes?')) return
+    setDirty(false)
+    setError('')
+    try {
+      const note = await onCreate()
+      setSelectedId(note.id)
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }
+
+  async function deleteNote(noteId) {
+    await onDelete(noteId)
+    const nextNote = notes.find((note) => note.id !== noteId)
+    setSelectedId(nextNote?.id ?? null)
+  }
+
+  return (
+    <main className="content notes-content">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">Write it down or sketch it out</p>
+          <h1>Notes</h1>
+        </div>
+        <button className="primary-button" type="button" onClick={createNote}>
+          <Plus size={18} /> New note
+        </button>
+      </header>
+      {error && <p className="error-message" role="alert">{error}</p>}
+      <div className="notes-layout">
+        <section className="notes-list-panel" aria-label="Saved notes">
+          <div className="notes-list-heading">
+            <h2>Your notes</h2>
+            <span>{notes.length}</span>
+          </div>
+          {notes.length === 0 && <p className="notes-list-empty">Your saved notes will appear here.</p>}
+          {notes.map((note) => (
+            <button
+              className={`note-entry-link ${selectedNote?.id === note.id ? 'active' : ''}`}
+              key={note.id}
+              type="button"
+              onClick={() => selectNote(note.id)}
+            >
+              <strong>{note.title || 'Untitled note'}</strong>
+              <span>
+                {note.content || note.text_items?.[0]?.text || (note.drawing.length ? 'Drawing' : 'No text yet')}
+              </span>
+            </button>
+          ))}
+        </section>
+        {selectedNote ? (
+          <NoteEditor
+            key={`${selectedNote.id}-${selectedNote.updated_at}`}
+            note={selectedNote}
+            onSave={onSave}
+            onDelete={deleteNote}
+            onDirtyChange={setDirty}
+          />
+        ) : (
+          <section className="notes-empty">
+            <Pencil size={28} />
+            <h2>Your ideas, your way</h2>
+            <p>Create a note to type, draw, or combine both.</p>
+            <button className="primary-button" type="button" onClick={createNote}>
+              <Plus size={18} /> Create a note
+            </button>
+          </section>
+        )}
+      </div>
+    </main>
+  )
+}
+
 function AddTaskModal({ close, addTask, today }) {
   const [title, setTitle] = useState('')
   const [date, setDate] = useState(today)
@@ -602,6 +1029,7 @@ function ProfilePage({
   const [removingAvatar, setRemovingAvatar] = useState(false)
   const [profileError, setProfileError] = useState('')
   const [profileNotice, setProfileNotice] = useState('')
+  const [aboutOpen, setAboutOpen] = useState(false)
   const [cropSource, setCropSource] = useState('')
   const [crop, setCrop] = useState({ x: 0, y: 0 })
   const [zoom, setZoom] = useState(1)
@@ -612,6 +1040,15 @@ function ProfilePage({
     if (!cropSource) return undefined
     return () => URL.revokeObjectURL(cropSource)
   }, [cropSource])
+
+  useEffect(() => {
+    if (!aboutOpen) return undefined
+    function closeOnEscape(event) {
+      if (event.key === 'Escape') setAboutOpen(false)
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [aboutOpen])
 
   function selectAvatarFile(event) {
     const file = event.target.files?.[0]
@@ -857,7 +1294,56 @@ function ProfilePage({
             <span>Sign out</span>
           </button>
         </section>
+        <section className="profile-settings-group profile-support-group" aria-labelledby="support-developer-title">
+          <h3 id="support-developer-title">Support the developer</h3>
+          <p>If Ninaivodu helps you, you can support its development with a UPI payment.</p>
+          <a className="support-developer-link primary-button" href={SUPPORT_UPI_URL}>
+            <Heart size={18} /> Support Sanjii
+          </a>
+          <small>Choose the amount in your UPI app. UPI ID: sanji232005@okaxis</small>
+        </section>
+        <section className="profile-settings-group profile-about-group">
+          <button className="profile-about-button" type="button" onClick={() => setAboutOpen(true)}>
+            <Info size={19} aria-hidden="true" />
+            <span>About the app</span>
+          </button>
+        </section>
       </section>
+      {aboutOpen && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => event.target === event.currentTarget && setAboutOpen(false)}
+        >
+          <section className="modal profile-about-modal" role="dialog" aria-modal="true" aria-labelledby="about-modal-title">
+            <header>
+              <div>
+                <p className="eyebrow">About the app</p>
+                <h2 id="about-modal-title">Ninaivodu</h2>
+              </div>
+              <button type="button" className="icon-button" onClick={() => setAboutOpen(false)} aria-label="Close about dialog">
+                <X />
+              </button>
+            </header>
+            <p className="profile-about-description">
+              A calm space to plan your tasks, keep a private diary, and save ideas in notes.
+            </p>
+            <div className="profile-about-developer">
+              <p className="eyebrow">About the developer</p>
+              <h3>Sanjii :)</h3>
+              <p>#Running out of fuel</p>
+              <a
+                className="profile-developer-link"
+                href="https://www.linkedin.com/in/sanjai-jayabal/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                LinkedIn profile
+              </a>
+            </div>
+          </section>
+        </div>
+      )}
     </main>
   )
 }
@@ -1163,13 +1649,17 @@ export default function App() {
   const [view, setView] = useState('dashboard')
   const [tasks, setTasks] = useState([])
   const [diaryEntries, setDiaryEntries] = useState([])
+  const [notes, setNotes] = useState([])
   const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES)
   const [token, setToken] = useState(() => localStorage.getItem('ninaivodu_token'))
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(Boolean(localStorage.getItem('ninaivodu_token')))
   const [addOpen, setAddOpen] = useState(false)
   const [error, setError] = useState('')
+  const [showConfetti, setShowConfetti] = useState(false)
+  const [confettiRun, setConfettiRun] = useState(0)
   const logoutRef = useRef(null)
+  const confettiTimeoutRef = useRef(null)
   const today = useMemo(() => localDateString(), [])
 
   const logout = useCallback((reason = '') => {
@@ -1179,14 +1669,19 @@ export default function App() {
     setUser(null)
     setTasks([])
     setDiaryEntries([])
+    setNotes([])
     setPreferences(DEFAULT_PREFERENCES)
     setLoading(false)
     setError(reason)
+    setShowConfetti(false)
+    window.clearTimeout(confettiTimeoutRef.current)
   }, [])
 
   useEffect(() => {
     logoutRef.current = logout
   }, [logout])
+
+  useEffect(() => () => window.clearTimeout(confettiTimeoutRef.current), [])
 
   useEffect(() => {
     document.documentElement.dataset.theme = preferences.dark_theme ? 'dark' : 'light'
@@ -1282,12 +1777,14 @@ export default function App() {
       api.listTasks(token),
       api.listDiaryEntries(token),
       api.getPreferences(token),
+      api.listNotes(token),
     ])
-      .then(([profile, taskList, diaryEntryList, accountPreferences]) => {
+      .then(([profile, taskList, diaryEntryList, accountPreferences, noteList]) => {
         if (cancelled) return
         setUser(profile)
         setTasks(taskList.map(toPlannerTask))
         setDiaryEntries(diaryEntryList)
+        setNotes(noteList)
         setPreferences(accountPreferences)
         setError('')
       })
@@ -1297,6 +1794,7 @@ export default function App() {
           localStorage.removeItem('ninaivodu_token')
           setTasks([])
           setDiaryEntries([])
+          setNotes([])
           setPreferences(DEFAULT_PREFERENCES)
           setUser(null)
           setToken(null)
@@ -1328,7 +1826,18 @@ export default function App() {
     setError('')
     try {
       const updated = await api.updateTask(token, task.id, { completed: !task.done })
-      setTasks((current) => current.map((item) => item.id === task.id ? toPlannerTask(updated) : item))
+      const updatedTask = toPlannerTask(updated)
+      const nextTasks = tasks.map((item) => item.id === task.id ? updatedTask : item)
+      setTasks(nextTasks)
+      if (!task.done && updatedTask.done && updatedTask.date === today) {
+        const todaysTasks = nextTasks.filter((item) => item.date === today)
+        if (todaysTasks.length > 0 && todaysTasks.every((item) => item.done)) {
+          setShowConfetti(true)
+          setConfettiRun((current) => current + 1)
+          window.clearTimeout(confettiTimeoutRef.current)
+          confettiTimeoutRef.current = window.setTimeout(() => setShowConfetti(false), 2800)
+        }
+      }
     } catch (requestError) {
       setError(requestError.message)
     }
@@ -1371,6 +1880,28 @@ export default function App() {
   async function deleteDiaryEntry(date) {
     await api.deleteDiaryEntry(token, date)
     setDiaryEntries((current) => current.filter((entry) => entry.entry_date !== date))
+  }
+
+  async function createNote() {
+    const note = await api.createNote(token, {
+      title: 'Untitled note',
+      content: '',
+      drawing: [],
+      text_items: [],
+    })
+    setNotes((current) => [note, ...current])
+    return note
+  }
+
+  async function saveNote(id, updates) {
+    const updated = await api.updateNote(token, id, updates)
+    setNotes((current) => current.map((note) => note.id === id ? updated : note))
+    return updated
+  }
+
+  async function deleteNote(id) {
+    await api.deleteNote(token, id)
+    setNotes((current) => current.filter((note) => note.id !== id))
   }
 
   async function saveProfile(updates) {
@@ -1434,6 +1965,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      {showConfetti && <ConfettiCelebration key={confettiRun} />}
       <Sidebar
         view={view}
         setView={setView}
@@ -1463,6 +1995,9 @@ export default function App() {
         {view === 'planner' && <Planner tasks={tasks} />}
         {view === 'diary' && (
           <DiaryPage entries={diaryEntries} today={today} onSave={saveDiaryEntry} onDelete={deleteDiaryEntry} />
+        )}
+        {view === 'notes' && (
+          <NotesPage notes={notes} onCreate={createNote} onSave={saveNote} onDelete={deleteNote} />
         )}
         {view === 'profile' && (
           <ProfilePage

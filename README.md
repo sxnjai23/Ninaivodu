@@ -2,6 +2,10 @@
 
 React task planner and private daily diary with a FastAPI backend.
 
+For the full architecture, frontend/backend flows, API, database model,
+configuration, and deployment notes, see
+[PROJECT_DOCUMENTATION.md](../Docs/PROJECT_DOCUMENTATION.md).
+
 ## Run locally
 
 ```powershell
@@ -97,6 +101,8 @@ icons after changing the logo, run `npm run android:icons` from `frontend`.
 - `GET|POST /tasks`
 - `GET /tasks?q=...`
 - `GET|PATCH|DELETE /tasks/{id}`
+- `GET|POST /notes`
+- `GET|PATCH|DELETE /notes/{id}`
 - `GET /diary` lists your saved days
 - `GET|PUT|DELETE /diary/{entry_date}` reads, saves, or removes your entry for a date
 - `POST /uploads`

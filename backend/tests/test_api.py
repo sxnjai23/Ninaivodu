@@ -467,6 +467,63 @@ def test_task_endpoints_require_authentication(client):
     assert response.status_code == 401
 
 
+def test_notes_crud_drawings_and_user_isolation(client):
+    token = register_and_login(client)
+    headers = auth_headers(token)
+    drawing = [
+        {
+            "color": "#2d6a66",
+            "width": 0.012,
+            "points": [{"x": 0.1, "y": 0.2}, {"x": 0.7, "y": 0.8}],
+        }
+    ]
+    text_items = [
+        {"text": "Remember", "x": 0.2, "y": 0.3, "font_size": 0.06, "color": "#20211f"}
+    ]
+    created = client.post(
+        "/notes",
+        headers=headers,
+        json={
+            "title": "Quick sketch",
+            "content": "Remember this idea",
+            "drawing": drawing,
+            "text_items": text_items,
+        },
+    )
+    assert created.status_code == 201
+    note = created.json()
+    assert note["drawing"] == drawing
+    assert note["text_items"] == text_items
+
+    listed = client.get("/notes", headers=headers)
+    assert [item["id"] for item in listed.json()] == [note["id"]]
+
+    updated = client.patch(
+        f"/notes/{note['id']}",
+        headers=headers,
+        json={"content": "Updated thought", "drawing": [], "text_items": []},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["content"] == "Updated thought"
+    assert updated.json()["drawing"] == []
+    assert updated.json()["text_items"] == []
+
+    invalid_drawing = client.post(
+        "/notes",
+        headers=headers,
+        json={"drawing": [{"points": [{"x": 1.1, "y": 0.5}]}]},
+    )
+    assert invalid_drawing.status_code == 422
+
+    other_token = register_and_login(client, email="other@example.com")
+    hidden = client.get(f"/notes/{note['id']}", headers=auth_headers(other_token))
+    assert hidden.status_code == 404
+
+    deleted = client.delete(f"/notes/{note['id']}", headers=headers)
+    assert deleted.status_code == 204
+    assert client.get("/notes", headers=headers).json() == []
+
+
 def test_local_frontend_cors_preflight(client):
     response = client.options(
         "/tasks",
