@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  BookOpen,
   CalendarDays,
   Check,
   ChevronLeft,
@@ -7,8 +8,10 @@ import {
   House,
   ListChecks,
   LogOut,
+  Save,
   Plus,
   Search,
+  Trash2,
   X,
 } from 'lucide-react'
 import { api, toPlannerTask } from './api'
@@ -35,6 +38,7 @@ function Sidebar({ view, setView, openAdd }) {
     { id: 'dashboard', label: 'Dashboard', icon: House },
     { id: 'daily', label: 'Daily tasks', icon: ListChecks },
     { id: 'planner', label: 'Planner', icon: CalendarDays },
+    { id: 'diary', label: 'Diary', icon: BookOpen },
   ]
 
   return (
@@ -63,22 +67,35 @@ function Sidebar({ view, setView, openAdd }) {
   )
 }
 
-function TaskRow({ task, toggle }) {
+function TaskRow({ task, toggle, remove }) {
   return (
-    <button className={`task-row ${task.done ? 'done' : ''}`} onClick={() => toggle(task)}>
-      <span className={`task-check ${task.done ? 'checked' : ''}`}>
-        {task.done && <Check size={15} strokeWidth={3} />}
-      </span>
-      <span className="task-copy">
-        <strong>{task.title}</strong>
-        <small>{task.time || 'No time'}</small>
-      </span>
-      <span className={`task-dot ${task.color}`} />
-    </button>
+    <div className={`task-row ${task.done ? 'done' : ''}`}>
+      <button className="task-toggle" type="button" onClick={() => toggle(task)} aria-label={`${task.done ? 'Mark incomplete' : 'Complete'} ${task.title}`}>
+        <span className={`task-check ${task.done ? 'checked' : ''}`}>
+          {task.done && <Check size={15} strokeWidth={3} />}
+        </span>
+        <span className="task-copy">
+          <strong>{task.title}</strong>
+          <small>{task.time || 'No time'}</small>
+        </span>
+        <span className={`task-dot ${task.color}`} />
+      </button>
+      <button
+        className="task-delete"
+        type="button"
+        onClick={() => {
+          if (window.confirm(`Delete "${task.title}"? This cannot be undone.`)) remove(task)
+        }}
+        aria-label={`Delete ${task.title}`}
+        title="Delete task"
+      >
+        <Trash2 size={17} />
+      </button>
+    </div>
   )
 }
 
-function Dashboard({ tasks, setView, toggleTask, user, today }) {
+function Dashboard({ tasks, setView, toggleTask, removeTask, user, today }) {
   const todayTasks = tasks.filter((task) => task.date === today)
   const completed = todayTasks.filter((task) => task.done).length
   const now = new Date(`${today}T00:00:00`)
@@ -144,7 +161,7 @@ function Dashboard({ tasks, setView, toggleTask, user, today }) {
 
       <div className="task-list">
         {todayTasks.slice(0, 4).map((task) => (
-          <TaskRow key={task.id} task={task} toggle={toggleTask} />
+          <TaskRow key={task.id} task={task} toggle={toggleTask} remove={removeTask} />
         ))}
         {todayTasks.length === 0 && <p className="empty-state">No tasks scheduled for today. Add one to get started.</p>}
       </div>
@@ -152,7 +169,7 @@ function Dashboard({ tasks, setView, toggleTask, user, today }) {
   )
 }
 
-function DailyTasks({ tasks, toggleTask, openAdd, today }) {
+function DailyTasks({ tasks, toggleTask, removeTask, openAdd, today }) {
   const [query, setQuery] = useState('')
   const visible = tasks.filter(
     (task) => task.date === today &&
@@ -180,7 +197,7 @@ function DailyTasks({ tasks, toggleTask, openAdd, today }) {
       </div>
       <div className="task-list large">
         {visible.map((task) => (
-          <TaskRow key={task.id} task={task} toggle={toggleTask} />
+          <TaskRow key={task.id} task={task} toggle={toggleTask} remove={removeTask} />
         ))}
         {visible.length === 0 && <p className="empty-state">No matching tasks for today.</p>}
       </div>
@@ -249,10 +266,140 @@ function Planner({ tasks }) {
   )
 }
 
+function DiaryEditor({ date, entry, onSave, onDelete }) {
+  const [title, setTitle] = useState(entry?.title ?? '')
+  const [content, setContent] = useState(entry?.content ?? '')
+  const [saving, setSaving] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [error, setError] = useState('')
+
+  async function save(event) {
+    event.preventDefault()
+    if (!content.trim() || saving) return
+    setSaving(true)
+    setError('')
+    try {
+      await onSave(date, { title: title.trim(), content })
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function removeEntry() {
+    if (!entry || deleting || !window.confirm('Delete this diary entry? This cannot be undone.')) return
+    setDeleting(true)
+    setError('')
+    try {
+      await onDelete(date)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  return (
+    <form className="diary-editor" onSubmit={save}>
+      <div className="diary-editor-heading">
+        <div>
+          <p className="eyebrow">{formatLongDate(date)}</p>
+          <h2>{entry ? 'Your entry' : 'A new page'}</h2>
+        </div>
+        {entry && (
+          <button className="diary-delete" type="button" onClick={removeEntry} disabled={deleting} aria-label="Delete diary entry">
+            <Trash2 size={17} />
+          </button>
+        )}
+      </div>
+      {error && <p className="error-message" role="alert">{error}</p>}
+      <label className="diary-field">
+        Title <span>optional</span>
+        <input
+          maxLength={200}
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          placeholder="Give this day a title"
+        />
+      </label>
+      <label className="diary-field">
+        What happened today?
+        <textarea
+          required
+          maxLength={50000}
+          rows={12}
+          value={content}
+          onChange={(event) => setContent(event.target.value)}
+          placeholder="Write about your day, a thought you want to remember, or anything on your mind..."
+        />
+      </label>
+      <div className="diary-editor-footer">
+        <span>{content.length.toLocaleString()} / 50,000</span>
+        <button className="primary-button" type="submit" disabled={!content.trim() || saving}>
+          <Save size={17} /> {saving ? 'Saving…' : entry ? 'Save changes' : 'Save entry'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function DiaryPage({ entries, today, onSave, onDelete }) {
+  const [selectedDate, setSelectedDate] = useState(today)
+  const entry = entries.find((item) => item.entry_date === selectedDate)
+
+  return (
+    <main className="content diary-content">
+      <header className="page-header">
+        <div>
+          <p className="eyebrow">A quiet place for your memories</p>
+          <h1>Your diary</h1>
+        </div>
+      </header>
+      <div className="diary-toolbar">
+        <label className="diary-date">
+          <CalendarDays size={18} />
+          <span>Date</span>
+          <input type="date" value={selectedDate} max={today} onChange={(event) => setSelectedDate(event.target.value)} />
+        </label>
+        <button className="outline-button" type="button" onClick={() => setSelectedDate(today)}>Today</button>
+      </div>
+      <div className="diary-layout">
+        <section className="diary-entry-list" aria-label="Saved diary entries">
+          <div className="diary-list-heading">
+            <h2>Saved days</h2>
+            <span>{entries.length}</span>
+          </div>
+          {entries.length === 0 && <p className="diary-list-empty">Your saved entries will appear here.</p>}
+          {entries.map((item) => (
+            <button
+              className={`diary-entry-link ${selectedDate === item.entry_date ? 'active' : ''}`}
+              key={item.id}
+              type="button"
+              onClick={() => setSelectedDate(item.entry_date)}
+            >
+              <strong>{item.title || 'Untitled day'}</strong>
+              <time dateTime={item.entry_date}>{new Date(`${item.entry_date}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</time>
+              <span>{item.content.slice(0, 76)}{item.content.length > 76 ? '…' : ''}</span>
+            </button>
+          ))}
+        </section>
+        <DiaryEditor
+          key={`${selectedDate}-${entry?.id ?? 'new'}-${entry?.updated_at ?? ''}`}
+          date={selectedDate}
+          entry={entry}
+          onSave={onSave}
+          onDelete={onDelete}
+        />
+      </div>
+    </main>
+  )
+}
+
 function AddTaskModal({ close, addTask, today }) {
   const [title, setTitle] = useState('')
   const [date, setDate] = useState(today)
-  const [time, setTime] = useState('09:00')
+  const [time, setTime] = useState('')
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
 
@@ -292,7 +439,7 @@ function AddTaskModal({ close, addTask, today }) {
             <input type="date" required value={date} onChange={(event) => setDate(event.target.value)} />
           </label>
           <label>
-            Time
+            Time (optional)
             <input type="time" value={time} onChange={(event) => setTime(event.target.value)} />
           </label>
         </div>
@@ -310,20 +457,66 @@ function AuthScreen({ onAuthenticated, error, setError }) {
   const [password, setPassword] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [username, setUsername] = useState('')
+  const [verificationPending, setVerificationPending] = useState(false)
+  const [verificationCode, setVerificationCode] = useState('')
+  const [verificationNotice, setVerificationNotice] = useState('')
   const [submitting, setSubmitting] = useState(false)
+
+  async function completeAuthentication() {
+    const { access_token: token } = await api.login({ email, password })
+    const user = await api.me(token)
+    onAuthenticated(token, user)
+  }
 
   async function submit(event) {
     event.preventDefault()
     if (submitting) return
     setError('')
+    setVerificationNotice('')
     setSubmitting(true)
     try {
       if (mode === 'register') {
         await api.register({ email, password, display_name: displayName.trim(), username: username.trim() })
+        setVerificationCode('')
+        setVerificationPending(true)
+        return
       }
-      const { access_token: token } = await api.login({ email, password })
-      const user = await api.me(token)
-      onAuthenticated(token, user)
+      await completeAuthentication()
+    } catch (requestError) {
+      setError(requestError.message)
+      if (mode === 'login' && requestError.status === 403) {
+        setVerificationCode('')
+        setVerificationPending(true)
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function verifyEmail(event) {
+    event.preventDefault()
+    if (submitting) return
+    setError('')
+    setVerificationNotice('')
+    setSubmitting(true)
+    try {
+      await api.verifyEmail({ email, code: verificationCode })
+      await completeAuthentication()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function resendVerificationCode() {
+    if (submitting) return
+    setError('')
+    setVerificationNotice('')
+    setSubmitting(true)
+    try {
+      const result = await api.resendVerificationCode({ email })
+      setVerificationNotice(result.message)
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -333,16 +526,25 @@ function AuthScreen({ onAuthenticated, error, setError }) {
 
   return (
     <main className="auth-shell">
-      <form className="auth-card" onSubmit={submit}>
+      <form className="auth-card" onSubmit={verificationPending ? verifyEmail : submit}>
         <span className="auth-brand">
           <img src="/ninaivodu-logo.png" alt="" />
           <span>Ninaivodu</span>
         </span>
-        <p className="eyebrow">{mode === 'login' ? 'Welcome back' : 'Start planning'}</p>
-        <h1>{mode === 'login' ? 'Sign in' : 'Create your account'}</h1>
-        <p className="auth-description">Your plans, tasks, and daily progress in one place.</p>
+        <p className="eyebrow">
+          {verificationPending ? 'Verify your email' : mode === 'login' ? 'Welcome back' : 'Start planning'}
+        </p>
+        <h1>
+          {verificationPending ? 'Enter your code' : mode === 'login' ? 'Sign in' : 'Create your account'}
+        </h1>
+        <p className="auth-description">
+          {verificationPending
+            ? `Enter the 6-digit code sent to ${email}. It expires in 10 minutes.`
+            : 'Your plans, tasks, and daily progress in one place.'}
+        </p>
         {error && <p className="error-message" role="alert">{error}</p>}
-        {mode === 'register' && (
+        {verificationNotice && <p className="success-message" role="status">{verificationNotice}</p>}
+        {!verificationPending && mode === 'register' && (
           <>
             <label>
               Your name
@@ -354,27 +556,64 @@ function AuthScreen({ onAuthenticated, error, setError }) {
             </label>
           </>
         )}
-        <label>
-          Email
-          <input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} />
-        </label>
-        <label>
-          Password
-          <input required minLength={8} type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} />
-        </label>
+        {verificationPending ? (
+          <label>
+            Verification code
+            <input
+              required
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              value={verificationCode}
+              onChange={(event) => setVerificationCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+            />
+          </label>
+        ) : (
+          <>
+            <label>
+              Email
+              <input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} />
+            </label>
+            <label>
+              Password
+              <input required minLength={8} type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} />
+            </label>
+          </>
+        )}
         <button className="primary-button auth-submit" type="submit" disabled={submitting}>
-          {submitting ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}
+          {submitting ? 'Please wait…' : verificationPending ? 'Verify email' : mode === 'login' ? 'Sign in' : 'Create account'}
         </button>
-        <button
-          className="auth-switch"
-          type="button"
-          onClick={() => {
-            setError('')
-            setMode((current) => current === 'login' ? 'register' : 'login')
-          }}
-        >
-          {mode === 'login' ? 'New to Ninaivodu? Create an account' : 'Already have an account? Sign in'}
-        </button>
+        {verificationPending ? (
+          <>
+            <button className="auth-switch" type="button" onClick={resendVerificationCode} disabled={submitting}>
+              Resend code
+            </button>
+            <button
+              className="auth-switch"
+              type="button"
+              onClick={() => {
+                setError('')
+                setVerificationNotice('')
+                setVerificationPending(false)
+              }}
+            >
+              Back
+            </button>
+          </>
+        ) : (
+          <button
+            className="auth-switch"
+            type="button"
+            onClick={() => {
+              setError('')
+              setMode((current) => current === 'login' ? 'register' : 'login')
+            }}
+          >
+            {mode === 'login' ? 'New to Ninaivodu? Create an account' : 'Already have an account? Sign in'}
+          </button>
+        )}
       </form>
     </main>
   )
@@ -383,6 +622,7 @@ function AuthScreen({ onAuthenticated, error, setError }) {
 export default function App() {
   const [view, setView] = useState('dashboard')
   const [tasks, setTasks] = useState([])
+  const [diaryEntries, setDiaryEntries] = useState([])
   const [token, setToken] = useState(() => localStorage.getItem('ninaivodu_token'))
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(Boolean(localStorage.getItem('ninaivodu_token')))
@@ -396,11 +636,12 @@ export default function App() {
     }
 
     let cancelled = false
-    Promise.all([api.me(token), api.listTasks(token)])
-      .then(([profile, taskList]) => {
+    Promise.all([api.me(token), api.listTasks(token), api.listDiaryEntries(token)])
+      .then(([profile, taskList, diaryEntryList]) => {
         if (cancelled) return
         setUser(profile)
         setTasks(taskList.map(toPlannerTask))
+        setDiaryEntries(diaryEntryList)
         setError('')
       })
       .catch((requestError) => {
@@ -408,6 +649,7 @@ export default function App() {
         if (requestError.status === 401 || requestError.status === 403) {
           localStorage.removeItem('ninaivodu_token')
           setTasks([])
+          setDiaryEntries([])
           setUser(null)
           setToken(null)
           setError('Your session expired. Please sign in again.')
@@ -437,6 +679,7 @@ export default function App() {
     setToken(null)
     setUser(null)
     setTasks([])
+    setDiaryEntries([])
     setLoading(false)
     setError('')
   }
@@ -446,6 +689,16 @@ export default function App() {
     try {
       const updated = await api.updateTask(token, task.id, { completed: !task.done })
       setTasks((current) => current.map((item) => item.id === task.id ? toPlannerTask(updated) : item))
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }
+
+  async function removeTask(task) {
+    setError('')
+    try {
+      await api.deleteTask(token, task.id)
+      setTasks((current) => current.filter((item) => item.id !== task.id))
     } catch (requestError) {
       setError(requestError.message)
     }
@@ -465,6 +718,19 @@ export default function App() {
       setError(requestError.message)
       throw requestError
     }
+  }
+
+  async function saveDiaryEntry(date, entry) {
+    const saved = await api.saveDiaryEntry(token, date, entry)
+    setDiaryEntries((current) => [
+      saved,
+      ...current.filter((item) => item.entry_date !== date),
+    ].sort((a, b) => b.entry_date.localeCompare(a.entry_date)))
+  }
+
+  async function deleteDiaryEntry(date) {
+    await api.deleteDiaryEntry(token, date)
+    setDiaryEntries((current) => current.filter((entry) => entry.entry_date !== date))
   }
 
   if (!token) {
@@ -494,10 +760,13 @@ export default function App() {
           <button className="logout-button" onClick={logout} aria-label="Sign out"><LogOut size={17} /> Sign out</button>
         </div>
         {view === 'dashboard' && (
-          <Dashboard tasks={tasks} setView={setView} toggleTask={toggleTask} user={user} today={today} />
+          <Dashboard tasks={tasks} setView={setView} toggleTask={toggleTask} removeTask={removeTask} user={user} today={today} />
         )}
-        {view === 'daily' && <DailyTasks tasks={tasks} toggleTask={toggleTask} openAdd={() => setAddOpen(true)} today={today} />}
+        {view === 'daily' && <DailyTasks tasks={tasks} toggleTask={toggleTask} removeTask={removeTask} openAdd={() => setAddOpen(true)} today={today} />}
         {view === 'planner' && <Planner tasks={tasks} />}
+        {view === 'diary' && (
+          <DiaryPage entries={diaryEntries} today={today} onSave={saveDiaryEntry} onDelete={deleteDiaryEntry} />
+        )}
         {addOpen && <AddTaskModal close={() => setAddOpen(false)} addTask={addTask} today={today} />}
       </div>
     </div>

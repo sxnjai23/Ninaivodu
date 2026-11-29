@@ -1,38 +1,132 @@
+import hashlib
+import hmac
+import secrets
+import time
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.auth import create_access_token, get_current_user, hash_password, verify_password
+from app.config import settings
 from app.database import get_db
-from app.models import User
-from app.schemas import Token, UserCreate, UserLogin, UserResponse, UserUpdate
+from app.email import EmailDeliveryError, send_verification_email
+from app.models import EmailVerification, User
+from app.schemas import (
+    EmailVerificationRequest,
+    EmailVerificationResend,
+    Token,
+    UserCreate,
+    UserLogin,
+    UserResponse,
+    UserUpdate,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
+OTP_EXPIRY_SECONDS = 10 * 60
+OTP_RESEND_COOLDOWN_SECONDS = 60
+OTP_MAX_ATTEMPTS = 5
 
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+
+def hash_verification_code(email: str, code: str) -> str:
+    message = f"{email}:{code}".encode()
+    return hmac.new(settings.jwt_secret_key.encode(), message, hashlib.sha256).hexdigest()
+
+
+def deliver_verification_code(email: str, code: str, db: Session) -> None:
+    try:
+        send_verification_email(email, code)
+    except EmailDeliveryError as error:
+        db.rollback()
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@router.post("/register", status_code=status.HTTP_201_CREATED)
 def register(payload: UserCreate, db: Session = Depends(get_db)):
-    existing = db.query(User).filter(or_(User.email == payload.email, User.username == payload.username)).first()
+    email = str(payload.email).lower()
+    existing = db.query(User).filter(or_(User.email == email, User.username == payload.username)).first()
     if existing:
         raise HTTPException(status_code=409, detail="Email or username is already registered")
 
     user = User(
-        email=str(payload.email),
+        email=email,
         username=payload.username,
         display_name=payload.display_name,
         hashed_password=hash_password(payload.password),
     )
     db.add(user)
+    db.flush()
+
+    now = int(time.time())
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    db.add(
+        EmailVerification(
+            user_id=user.id,
+            code_hash=hash_verification_code(email, code),
+            expires_at=now + OTP_EXPIRY_SECONDS,
+            sent_at=now,
+        )
+    )
+    deliver_verification_code(email, code, db)
     db.commit()
-    db.refresh(user)
-    return user
+    return {"message": "Verification code sent to your email."}
+
+
+@router.post("/verify-email")
+def verify_email(payload: EmailVerificationRequest, db: Session = Depends(get_db)):
+    email = str(payload.email).lower()
+    user = db.query(User).filter(User.email == email).first()
+    verification = db.get(EmailVerification, user.id) if user else None
+    if not verification:
+        raise HTTPException(status_code=400, detail="Invalid or expired verification code")
+
+    now = int(time.time())
+    if verification.expires_at <= now:
+        raise HTTPException(status_code=400, detail="Verification code expired. Request a new one.")
+    if verification.failed_attempts >= OTP_MAX_ATTEMPTS:
+        raise HTTPException(status_code=429, detail="Too many incorrect codes. Request a new one.")
+
+    expected_hash = hash_verification_code(email, payload.code)
+    if not hmac.compare_digest(verification.code_hash, expected_hash):
+        verification.failed_attempts += 1
+        db.commit()
+        raise HTTPException(status_code=400, detail="Invalid or expired verification code")
+
+    db.delete(verification)
+    db.commit()
+    return {"message": "Email verified. You can now sign in."}
+
+
+@router.post("/resend-verification")
+def resend_verification(payload: EmailVerificationResend, db: Session = Depends(get_db)):
+    email = str(payload.email).lower()
+    user = db.query(User).filter(User.email == email).first()
+    verification = db.get(EmailVerification, user.id) if user else None
+    if not verification:
+        return {"message": "If your account needs verification, a code will be sent."}
+
+    now = int(time.time())
+    if now - verification.sent_at < OTP_RESEND_COOLDOWN_SECONDS:
+        raise HTTPException(status_code=429, detail="Please wait before requesting another code.")
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    verification.code_hash = hash_verification_code(email, code)
+    verification.expires_at = now + OTP_EXPIRY_SECONDS
+    verification.sent_at = now
+    verification.failed_attempts = 0
+    deliver_verification_code(email, code, db)
+    db.commit()
+    return {"message": "If your account needs verification, a code will be sent."}
 
 
 @router.post("/login", response_model=Token)
 def login(payload: UserLogin, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == str(payload.email)).first()
+    user = db.query(User).filter(User.email == str(payload.email).lower()).first()
     if not user or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Incorrect email or password")
+    if db.get(EmailVerification, user.id):
+        raise HTTPException(status_code=403, detail="Please verify your email before signing in.")
     return Token(access_token=create_access_token(user.id))
 
 

@@ -1,6 +1,6 @@
 # Ninaivodu
 
-React task planner with a FastAPI backend.
+React task planner and private daily diary with a FastAPI backend.
 
 ## Run locally
 
@@ -21,6 +21,12 @@ The API uses SQLite locally. For Render, set `JWT_SECRET_KEY` to a new secret an
 filesystem is not durable by default; configure a persistent database before
 relying on hosted data.
 
+New accounts must verify their email with a one-time code before signing in.
+Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`,
+`SMTP_FROM_EMAIL`, and `SMTP_USE_TLS` in `backend\.env` locally and in the
+backend service's environment on Render. Use the SMTP credentials from your
+email provider; keep the password secret and out of source control.
+
 ## Run the React frontend
 
 ```powershell
@@ -39,6 +45,8 @@ before deploying.
 ## Main endpoints
 
 - `POST /auth/register`
+- `POST /auth/verify-email`
+- `POST /auth/resend-verification`
 - `POST /auth/login`
 - `GET /auth/me`
 - `PATCH /auth/me`
@@ -49,6 +57,8 @@ before deploying.
 - `GET|POST /tasks`
 - `GET /tasks?q=...`
 - `GET|PATCH|DELETE /tasks/{id}`
+- `GET /diary` lists your saved days
+- `GET|PUT|DELETE /diary/{entry_date}` reads, saves, or removes your entry for a date
 - `POST /uploads`
 - `GET /notifications`
 - `POST /notifications/{id}/read`

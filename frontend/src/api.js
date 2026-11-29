@@ -34,6 +34,14 @@ export const api = {
     method: 'POST',
     body: JSON.stringify(details),
   }),
+  verifyEmail: (details) => request('/auth/verify-email', {
+    method: 'POST',
+    body: JSON.stringify(details),
+  }),
+  resendVerificationCode: (details) => request('/auth/resend-verification', {
+    method: 'POST',
+    body: JSON.stringify(details),
+  }),
   login: (credentials) => request('/auth/login', {
     method: 'POST',
     body: JSON.stringify(credentials),
@@ -51,6 +59,13 @@ export const api = {
     body: JSON.stringify(updates),
   }),
   deleteTask: (token, id) => request(`/tasks/${id}`, { method: 'DELETE', token }),
+  listDiaryEntries: (token) => request('/diary', { token }),
+  saveDiaryEntry: (token, date, entry) => request(`/diary/${date}`, {
+    method: 'PUT',
+    token,
+    body: JSON.stringify(entry),
+  }),
+  deleteDiaryEntry: (token, date) => request(`/diary/${date}`, { method: 'DELETE', token }),
 }
 
 export function toPlannerTask(task) {
