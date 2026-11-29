@@ -6,10 +6,11 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
 from app.main import app
+from app.routers import users as users_router
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
     test_engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -17,6 +18,13 @@ def client():
     )
     testing_session = sessionmaker(bind=test_engine, autocommit=False, autoflush=False)
     Base.metadata.create_all(bind=test_engine)
+    verification_codes = {}
+    monkeypatch.setattr(
+        users_router,
+        "send_verification_email",
+        lambda email, code: verification_codes.__setitem__(email, code),
+    )
+    app.state.test_verification_codes = verification_codes
 
     def override_get_db():
         db = testing_session()
@@ -45,12 +53,119 @@ def register_and_login(client, email="nina@example.com", username="nina"):
     )
     assert register.status_code == 201
 
+    code = client.app.state.test_verification_codes[email]
+    verified = client.post("/auth/verify-email", json={"email": email, "code": code})
+    assert verified.status_code == 200
+
     login = client.post(
         "/auth/login",
         json={"email": email, "password": "secure-pass"},
     )
     assert login.status_code == 200
     return login.json()["access_token"]
+
+
+def test_registration_requires_email_verification(client):
+    registration = client.post(
+        "/auth/register",
+        json={
+            "email": "verify@example.com",
+            "username": "verify",
+            "display_name": "Verify",
+            "password": "secure-pass",
+        },
+    )
+    assert registration.status_code == 201
+
+    login = client.post(
+        "/auth/login",
+        json={"email": "verify@example.com", "password": "secure-pass"},
+    )
+    assert login.status_code == 403
+
+    code = client.app.state.test_verification_codes["verify@example.com"]
+    wrong_code = "000000" if code != "000000" else "000001"
+    invalid = client.post(
+        "/auth/verify-email",
+        json={"email": "verify@example.com", "code": wrong_code},
+    )
+    assert invalid.status_code == 400
+
+    verified = client.post(
+        "/auth/verify-email",
+        json={"email": "verify@example.com", "code": code},
+    )
+    assert verified.status_code == 200
+
+    login = client.post(
+        "/auth/login",
+        json={"email": "verify@example.com", "password": "secure-pass"},
+    )
+    assert login.status_code == 200
+
+    reused_code = client.post(
+        "/auth/verify-email",
+        json={"email": "verify@example.com", "code": code},
+    )
+    assert reused_code.status_code == 400
+
+
+def test_verification_code_locks_after_five_incorrect_attempts(client):
+    registration = client.post(
+        "/auth/register",
+        json={
+            "email": "locked@example.com",
+            "username": "locked",
+            "display_name": "Locked",
+            "password": "secure-pass",
+        },
+    )
+    assert registration.status_code == 201
+    code = client.app.state.test_verification_codes["locked@example.com"]
+    wrong_code = "000000" if code != "000000" else "000001"
+
+    for _ in range(5):
+        response = client.post(
+            "/auth/verify-email",
+            json={"email": "locked@example.com", "code": wrong_code},
+        )
+        assert response.status_code == 400
+
+    locked = client.post(
+        "/auth/verify-email",
+        json={"email": "locked@example.com", "code": code},
+    )
+    assert locked.status_code == 429
+
+
+def test_verification_code_expires(client, monkeypatch):
+    class Clock:
+        current = 1_000_000
+
+        @classmethod
+        def time(cls):
+            return cls.current
+
+    monkeypatch.setattr(users_router, "time", Clock)
+    registration = client.post(
+        "/auth/register",
+        json={
+            "email": "expired@example.com",
+            "username": "expired",
+            "display_name": "Expired",
+            "password": "secure-pass",
+        },
+    )
+    assert registration.status_code == 201
+    code = client.app.state.test_verification_codes["expired@example.com"]
+
+    Clock.current += users_router.OTP_EXPIRY_SECONDS
+    expired = client.post(
+        "/auth/verify-email",
+        json={"email": "expired@example.com", "code": code},
+    )
+    assert expired.status_code == 400
+    assert "expired" in expired.json()["detail"].lower()
 
 
 def auth_headers(token: str):
@@ -161,3 +276,53 @@ def test_local_frontend_cors_preflight(client):
     )
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+def test_diary_entry_create_update_list_delete_and_privacy(client):
+    token = register_and_login(client)
+    headers = auth_headers(token)
+    date = "2026-11-29"
+
+    created = client.put(
+        f"/diary/{date}",
+        headers=headers,
+        json={"title": "A good day", "content": "Went for a long walk."},
+    )
+    assert created.status_code == 200
+    entry = created.json()
+    assert entry["entry_date"] == date
+    assert entry["title"] == "A good day"
+
+    updated = client.put(
+        f"/diary/{date}",
+        headers=headers,
+        json={"title": "Sunday", "content": "Had lunch with my family."},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["id"] == entry["id"]
+    assert updated.json()["content"] == "Had lunch with my family."
+
+    listed = client.get("/diary", headers=headers)
+    assert len(listed.json()) == 1
+
+    other_token = register_and_login(
+        client,
+        email="other@example.com",
+        username="other",
+    )
+    hidden = client.get(f"/diary/{date}", headers=auth_headers(other_token))
+    assert hidden.status_code == 404
+
+    deleted = client.delete(f"/diary/{date}", headers=headers)
+    assert deleted.status_code == 204
+    assert client.get("/diary", headers=headers).json() == []
+
+
+def test_diary_rejects_blank_content(client):
+    token = register_and_login(client)
+    response = client.put(
+        "/diary/2026-11-29",
+        headers=auth_headers(token),
+        json={"title": "Empty day", "content": "   "},
+    )
+    assert response.status_code == 422

@@ -1,6 +1,6 @@
 from datetime import date, datetime, time
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
 class UserCreate(BaseModel):
@@ -13,6 +13,15 @@ class UserCreate(BaseModel):
 class UserLogin(BaseModel):
     email: EmailStr
     password: str
+
+
+class EmailVerificationRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+class EmailVerificationResend(BaseModel):
+    email: EmailStr
 
 
 class UserUpdate(BaseModel):
@@ -103,5 +112,28 @@ class TaskResponse(BaseModel):
     due_time: time | None
     completed: bool
     color: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class DiaryEntryUpsert(BaseModel):
+    title: str = Field(default="", max_length=200)
+    content: str = Field(min_length=1, max_length=50000)
+
+    @field_validator("content")
+    @classmethod
+    def content_must_not_be_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Diary content cannot be blank")
+        return value
+
+
+class DiaryEntryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    entry_date: date
+    title: str
+    content: str
     created_at: datetime
     updated_at: datetime
