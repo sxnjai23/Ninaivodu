@@ -47,6 +47,17 @@ export const api = {
     body: JSON.stringify(credentials),
   }),
   me: (token) => request('/auth/me', { token }),
+  updateMe: (token, updates) => request('/auth/me', {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(updates),
+  }),
+  getPreferences: (token) => request('/auth/me/preferences', { token }),
+  updatePreferences: (token, updates) => request('/auth/me/preferences', {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(updates),
+  }),
   listTasks: (token) => request('/tasks', { token }),
   createTask: (token, task) => request('/tasks', {
     method: 'POST',

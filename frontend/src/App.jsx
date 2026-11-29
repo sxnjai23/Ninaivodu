@@ -11,11 +11,15 @@ import {
   Save,
   Plus,
   Search,
+  Sun,
+  Moon,
   Trash2,
   X,
 } from 'lucide-react'
 import { api, toPlannerTask } from './api'
 import './App.css'
+
+const DEFAULT_PREFERENCES = { dark_theme: false, streak_emoji: '🔥' }
 
 function localDateString(date = new Date()) {
   const year = date.getFullYear()
@@ -31,6 +35,21 @@ function formatLongDate(date) {
     month: 'long',
     year: 'numeric',
   })
+}
+
+function getTaskStreak(tasks, today) {
+  const completedDays = new Set(
+    tasks.filter((task) => task.done && task.date <= today).map((task) => task.date),
+  )
+  let date = new Date(`${today}T00:00:00`)
+  if (!completedDays.has(today)) date.setDate(date.getDate() - 1)
+
+  let streak = 0
+  while (completedDays.has(localDateString(date))) {
+    streak += 1
+    date.setDate(date.getDate() - 1)
+  }
+  return streak
 }
 
 function Sidebar({ view, setView, openAdd }) {
@@ -95,9 +114,10 @@ function TaskRow({ task, toggle, remove }) {
   )
 }
 
-function Dashboard({ tasks, setView, toggleTask, removeTask, user, today }) {
+function Dashboard({ tasks, setView, toggleTask, removeTask, user, preferences, today }) {
   const todayTasks = tasks.filter((task) => task.date === today)
   const completed = todayTasks.filter((task) => task.done).length
+  const streak = getTaskStreak(tasks, today)
   const now = new Date(`${today}T00:00:00`)
   const weekStart = new Date(now)
   weekStart.setDate(now.getDate() - now.getDay())
@@ -117,6 +137,13 @@ function Dashboard({ tasks, setView, toggleTask, removeTask, user, today }) {
           <h1>Dashboard</h1>
         </div>
         <div className="profile-actions">
+          <div className="dashboard-identity">
+            <strong>{user.display_name}</strong>
+            <span className="streak-badge" title={`${streak} day task streak`} aria-label={`${streak} day task streak`}>
+              <span aria-hidden="true">{preferences.streak_emoji}</span>
+              <span>{streak}</span>
+            </span>
+          </div>
           <span className="avatar" aria-label={user.display_name}>
             {user.display_name.slice(0, 1).toUpperCase()}
           </span>
@@ -451,12 +478,106 @@ function AddTaskModal({ close, addTask, today }) {
   )
 }
 
+function ProfileModal({ user, preferences, close, saveProfile, savePreferences }) {
+  const [displayName, setDisplayName] = useState(user.display_name)
+  const [bio, setBio] = useState(user.bio || '')
+  const [streakEmoji, setStreakEmoji] = useState(preferences.streak_emoji)
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [savingEmoji, setSavingEmoji] = useState(false)
+  const [profileError, setProfileError] = useState('')
+  const [profileNotice, setProfileNotice] = useState('')
+
+  async function submitProfile(event) {
+    event.preventDefault()
+    if (savingProfile) return
+    setSavingProfile(true)
+    setProfileError('')
+    setProfileNotice('')
+    try {
+      await saveProfile({ display_name: displayName.trim(), bio: bio.trim() || null })
+      setProfileNotice('Profile saved.')
+    } catch (requestError) {
+      setProfileError(requestError.message)
+    } finally {
+      setSavingProfile(false)
+    }
+  }
+
+  async function submitStreakEmoji(event) {
+    event.preventDefault()
+    if (savingEmoji) return
+    setSavingEmoji(true)
+    setProfileError('')
+    setProfileNotice('')
+    try {
+      const updated = await savePreferences({ streak_emoji: streakEmoji.trim() })
+      setStreakEmoji(updated.streak_emoji)
+      setProfileNotice('Streak emoji saved.')
+    } catch (requestError) {
+      setProfileError(requestError.message)
+    } finally {
+      setSavingEmoji(false)
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && close()}>
+      <section className="modal profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-title">
+        <header>
+          <div>
+            <p className="eyebrow">Your account</p>
+            <h2 id="profile-title">Profile</h2>
+          </div>
+          <button type="button" className="icon-button" onClick={close} aria-label="Close profile"><X /></button>
+        </header>
+        {profileError && <p className="error-message" role="alert">{profileError}</p>}
+        {profileNotice && <p className="success-message" role="status">{profileNotice}</p>}
+        <form className="profile-form" onSubmit={submitProfile}>
+          <label>
+            Name
+            <input required maxLength={150} autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+          </label>
+          <label>
+            Email
+            <input type="email" value={user.email} readOnly />
+          </label>
+          <label>
+            About you
+            <textarea maxLength={1000} value={bio} onChange={(event) => setBio(event.target.value)} placeholder="Add a short bio (optional)" />
+          </label>
+          <button className="primary-button profile-save" type="submit" disabled={savingProfile}>
+            <Save size={17} /> {savingProfile ? 'Saving…' : 'Save profile'}
+          </button>
+        </form>
+        <form className="profile-streak-form" onSubmit={submitStreakEmoji}>
+          <div>
+            <h3>Streak emoji</h3>
+            <p>Choose the emoji shown with your task streak.</p>
+          </div>
+          <label>
+            Favorite emoji
+            <input
+              type="text"
+              maxLength={16}
+              value={streakEmoji}
+              onChange={(event) => setStreakEmoji(event.target.value)}
+              aria-label="Favorite streak emoji"
+            />
+          </label>
+          <button className="outline-button" type="submit" disabled={savingEmoji || !streakEmoji.trim()}>
+            {savingEmoji ? 'Saving…' : 'Save emoji'}
+          </button>
+        </form>
+      </section>
+    </div>
+  )
+}
+
 function AuthScreen({ onAuthenticated, error, setError }) {
   const [mode, setMode] = useState('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [displayName, setDisplayName] = useState('')
-  const [username, setUsername] = useState('')
   const [verificationPending, setVerificationPending] = useState(false)
   const [verificationCode, setVerificationCode] = useState('')
   const [verificationNotice, setVerificationNotice] = useState('')
@@ -476,7 +597,7 @@ function AuthScreen({ onAuthenticated, error, setError }) {
     setSubmitting(true)
     try {
       if (mode === 'register') {
-        await api.register({ email, password, display_name: displayName.trim(), username: username.trim() })
+        await api.register({ email, password, display_name: displayName.trim() })
         setVerificationCode('')
         setVerificationPending(true)
         return
@@ -545,16 +666,10 @@ function AuthScreen({ onAuthenticated, error, setError }) {
         {error && <p className="error-message" role="alert">{error}</p>}
         {verificationNotice && <p className="success-message" role="status">{verificationNotice}</p>}
         {!verificationPending && mode === 'register' && (
-          <>
-            <label>
-              Your name
-              <input required maxLength={150} autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
-            </label>
-            <label>
-              Username
-              <input required minLength={3} maxLength={100} autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} />
-            </label>
-          </>
+          <label>
+            Your name (max 150 characters)
+            <input required maxLength={150} autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+          </label>
         )}
         {verificationPending ? (
           <label>
@@ -623,12 +738,18 @@ export default function App() {
   const [view, setView] = useState('dashboard')
   const [tasks, setTasks] = useState([])
   const [diaryEntries, setDiaryEntries] = useState([])
+  const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES)
   const [token, setToken] = useState(() => localStorage.getItem('ninaivodu_token'))
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(Boolean(localStorage.getItem('ninaivodu_token')))
   const [addOpen, setAddOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
   const [error, setError] = useState('')
   const today = useMemo(() => localDateString(), [])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = preferences.dark_theme ? 'dark' : 'light'
+  }, [preferences.dark_theme])
 
   useEffect(() => {
     if (!token) {
@@ -636,12 +757,18 @@ export default function App() {
     }
 
     let cancelled = false
-    Promise.all([api.me(token), api.listTasks(token), api.listDiaryEntries(token)])
-      .then(([profile, taskList, diaryEntryList]) => {
+    Promise.all([
+      api.me(token),
+      api.listTasks(token),
+      api.listDiaryEntries(token),
+      api.getPreferences(token),
+    ])
+      .then(([profile, taskList, diaryEntryList, accountPreferences]) => {
         if (cancelled) return
         setUser(profile)
         setTasks(taskList.map(toPlannerTask))
         setDiaryEntries(diaryEntryList)
+        setPreferences(accountPreferences)
         setError('')
       })
       .catch((requestError) => {
@@ -650,6 +777,7 @@ export default function App() {
           localStorage.removeItem('ninaivodu_token')
           setTasks([])
           setDiaryEntries([])
+          setPreferences(DEFAULT_PREFERENCES)
           setUser(null)
           setToken(null)
           setError('Your session expired. Please sign in again.')
@@ -680,6 +808,8 @@ export default function App() {
     setUser(null)
     setTasks([])
     setDiaryEntries([])
+    setPreferences(DEFAULT_PREFERENCES)
+    setProfileOpen(false)
     setLoading(false)
     setError('')
   }
@@ -733,6 +863,27 @@ export default function App() {
     setDiaryEntries((current) => current.filter((entry) => entry.entry_date !== date))
   }
 
+  async function saveProfile(updates) {
+    const updated = await api.updateMe(token, updates)
+    setUser(updated)
+    return updated
+  }
+
+  async function savePreferences(updates) {
+    const updated = await api.updatePreferences(token, updates)
+    setPreferences(updated)
+    return updated
+  }
+
+  async function toggleTheme() {
+    setError('')
+    try {
+      await savePreferences({ dark_theme: !preferences.dark_theme })
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }
+
   if (!token) {
     return <AuthScreen onAuthenticated={handleAuthenticated} error={error} setError={setError} />
   }
@@ -756,11 +907,22 @@ export default function App() {
       <div className="user-content">
         <div className="account-bar">
           {error && <p className="api-error" role="alert">{error}</p>}
-          <span className="account-name">{user.display_name}</span>
+          <button className="account-name" type="button" onClick={() => setProfileOpen(true)}>
+            {user.display_name}
+          </button>
+          <button
+            className="theme-toggle"
+            type="button"
+            onClick={toggleTheme}
+            aria-label={preferences.dark_theme ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={preferences.dark_theme ? 'Switch to light theme' : 'Switch to dark theme'}
+          >
+            {preferences.dark_theme ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
           <button className="logout-button" onClick={logout} aria-label="Sign out"><LogOut size={17} /> Sign out</button>
         </div>
         {view === 'dashboard' && (
-          <Dashboard tasks={tasks} setView={setView} toggleTask={toggleTask} removeTask={removeTask} user={user} today={today} />
+          <Dashboard tasks={tasks} setView={setView} toggleTask={toggleTask} removeTask={removeTask} user={user} preferences={preferences} today={today} />
         )}
         {view === 'daily' && <DailyTasks tasks={tasks} toggleTask={toggleTask} removeTask={removeTask} openAdd={() => setAddOpen(true)} today={today} />}
         {view === 'planner' && <Planner tasks={tasks} />}
@@ -768,6 +930,15 @@ export default function App() {
           <DiaryPage entries={diaryEntries} today={today} onSave={saveDiaryEntry} onDelete={deleteDiaryEntry} />
         )}
         {addOpen && <AddTaskModal close={() => setAddOpen(false)} addTask={addTask} today={today} />}
+        {profileOpen && (
+          <ProfileModal
+            user={user}
+            preferences={preferences}
+            close={() => setProfileOpen(false)}
+            saveProfile={saveProfile}
+            savePreferences={savePreferences}
+          />
+        )}
       </div>
     </div>
   )

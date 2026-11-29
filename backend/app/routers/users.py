@@ -4,20 +4,21 @@ import secrets
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.auth import create_access_token, get_current_user, hash_password, verify_password
 from app.config import settings
 from app.database import get_db
 from app.email import EmailDeliveryError, send_verification_email
-from app.models import EmailVerification, User
+from app.models import EmailVerification, User, UserPreference
 from app.schemas import (
     EmailVerificationRequest,
     EmailVerificationResend,
     Token,
     UserCreate,
     UserLogin,
+    UserPreferencesResponse,
+    UserPreferencesUpdate,
     UserResponse,
     UserUpdate,
 )
@@ -45,13 +46,13 @@ def deliver_verification_code(email: str, code: str, db: Session) -> None:
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 def register(payload: UserCreate, db: Session = Depends(get_db)):
     email = str(payload.email).lower()
-    existing = db.query(User).filter(or_(User.email == email, User.username == payload.username)).first()
+    existing = db.query(User).filter(User.email == email).first()
     if existing:
-        raise HTTPException(status_code=409, detail="Email or username is already registered")
+        raise HTTPException(status_code=409, detail="Email is already registered")
 
     user = User(
         email=email,
-        username=payload.username,
+        username=f"user_{secrets.token_hex(16)}",
         display_name=payload.display_name,
         hashed_password=hash_password(payload.password),
     )
@@ -146,3 +147,33 @@ def update_me(
     db.commit()
     db.refresh(current_user)
     return current_user
+
+
+@router.get("/me/preferences", response_model=UserPreferencesResponse)
+def get_my_preferences(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    preferences = db.get(UserPreference, current_user.id)
+    if not preferences:
+        return UserPreferencesResponse(dark_theme=False, streak_emoji="🔥")
+    return preferences
+
+
+@router.patch("/me/preferences", response_model=UserPreferencesResponse)
+def update_my_preferences(
+    payload: UserPreferencesUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    preferences = db.get(UserPreference, current_user.id)
+    if not preferences:
+        preferences = UserPreference(user_id=current_user.id)
+        db.add(preferences)
+
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        if value is not None:
+            setattr(preferences, field, value)
+    db.commit()
+    db.refresh(preferences)
+    return preferences
