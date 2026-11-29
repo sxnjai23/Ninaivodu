@@ -108,6 +108,28 @@ def test_registration_requires_email_verification(client):
     assert reused_code.status_code == 400
 
 
+def test_registration_name_is_limited_to_30_characters(client):
+    accepted = client.post(
+        "/auth/register",
+        json={
+            "email": "thirty@example.com",
+            "display_name": "N" * 30,
+            "password": "secure-pass",
+        },
+    )
+    assert accepted.status_code == 201
+
+    rejected = client.post(
+        "/auth/register",
+        json={
+            "email": "thirty-one@example.com",
+            "display_name": "N" * 31,
+            "password": "secure-pass",
+        },
+    )
+    assert rejected.status_code == 422
+
+
 def test_verification_code_locks_after_five_incorrect_attempts(client):
     registration = client.post(
         "/auth/register",
