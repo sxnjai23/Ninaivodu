@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 class UserCreate(BaseModel):
     email: EmailStr
-    display_name: str = Field(min_length=1, max_length=150)
+    display_name: str = Field(min_length=1, max_length=30)
     password: str = Field(min_length=8, max_length=128)
 
     @field_validator("display_name", mode="before")

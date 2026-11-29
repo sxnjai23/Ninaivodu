@@ -1,31 +1,113 @@
+import json
 import logging
 import smtplib
 import ssl
 from email.message import EmailMessage
+from html import escape
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+BREVO_EMAIL_API_URL = "https://api.brevo.com/v3/smtp/email"
 
 
 class EmailDeliveryError(Exception):
     pass
 
 
-def send_verification_email(recipient: str, code: str) -> None:
-    if not settings.smtp_host or not settings.smtp_from_email:
-        raise EmailDeliveryError("Email verification is not configured on the server.")
-    if bool(settings.smtp_username) != bool(settings.smtp_password):
-        raise EmailDeliveryError("SMTP username and password must both be configured.")
+def _verification_email_html(code: str) -> str:
+    safe_code = escape(code)
+    return f"""\
+<!doctype html>
+<html lang="en">
+  <body style="margin:0;padding:0;background-color:#f4f6f3;font-family:Arial,Helvetica,sans-serif;color:#20211f;">
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0;">Your Ninaivodu verification code expires in 10 minutes.</div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f6f3;">
+      <tr>
+        <td align="center" style="padding:36px 16px;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#ffffff;border:1px solid #e8ece7;border-radius:16px;">
+            <tr>
+              <td style="padding:36px 40px 32px;">
+                <p style="margin:0 0 28px;color:#245b56;font-size:15px;font-weight:700;letter-spacing:2px;">NINAIVODU</p>
+                <h1 style="margin:0 0 12px;color:#20211f;font-size:26px;line-height:1.3;">Verify your email</h1>
+                <p style="margin:0 0 26px;color:#656a66;font-size:16px;line-height:1.6;">Use this code to finish creating your account.</p>
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f2f7f5;border:1px solid #d9e8e4;border-radius:12px;">
+                  <tr>
+                    <td align="center" style="padding:20px 12px;">
+                      <span style="color:#245b56;font-size:34px;font-weight:700;letter-spacing:9px;">{safe_code}</span>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:22px 0 0;color:#656a66;font-size:14px;line-height:1.6;">This code expires in <strong style="color:#20211f;">10 minutes</strong>. Enter it in Ninaivodu to verify your address.</p>
+                <hr style="height:1px;margin:26px 0;border:0;background-color:#ecefe9;">
+                <p style="margin:0;color:#858b87;font-size:13px;line-height:1.6;">If you did not request an account, you can safely ignore this email.</p>
+              </td>
+            </tr>
+          </table>
+          <p style="margin:20px 0 0;color:#858b87;font-size:12px;line-height:1.5;">A more mindful day, one step at a time.</p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>"""
 
+
+def send_verification_email(recipient: str, code: str) -> None:
+    if not settings.smtp_from_email:
+        raise EmailDeliveryError("Email verification is not configured on the server.")
+
+    text_content = (
+        f"Your Ninaivodu verification code is {code}.\n\n"
+        "Enter it in Ninaivodu to verify your email address. It expires in 10 minutes.\n\n"
+        "If you did not create an account, you can ignore this email."
+    )
+    html_content = _verification_email_html(code)
     message = EmailMessage()
     message["Subject"] = "Your Ninaivodu verification code"
     message["From"] = settings.smtp_from_email
     message["To"] = recipient
-    message.set_content(
-        f"Your Ninaivodu verification code is {code}.\n\n"
-        "It expires in 10 minutes. If you did not create an account, you can ignore this email."
-    )
+    message.set_content(text_content)
+    message.add_alternative(html_content, subtype="html")
+
+    if settings.brevo_api_key:
+        payload = {
+            "sender": {"name": "Ninaivodu", "email": settings.smtp_from_email},
+            "to": [{"email": recipient}],
+            "subject": message["Subject"],
+            "textContent": text_content,
+            "htmlContent": html_content,
+        }
+        request = Request(
+            BREVO_EMAIL_API_URL,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "accept": "application/json",
+                "api-key": settings.brevo_api_key,
+                "content-type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=10):
+                return
+        except HTTPError as error:
+            logger.error("Verification email delivery failed (HTTP status %s)", error.code)
+            raise EmailDeliveryError(
+                "Could not send the verification email. Please try again later."
+            ) from error
+        except (OSError, URLError) as error:
+            logger.error("Verification email delivery failed (%s)", type(error).__name__)
+            raise EmailDeliveryError(
+                "Could not send the verification email. Please try again later."
+            ) from error
+
+    if not settings.smtp_host:
+        raise EmailDeliveryError("Email verification is not configured on the server.")
+    if bool(settings.smtp_username) != bool(settings.smtp_password):
+        raise EmailDeliveryError("SMTP username and password must both be configured.")
 
     try:
         with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:

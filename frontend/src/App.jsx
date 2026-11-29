@@ -667,8 +667,8 @@ function AuthScreen({ onAuthenticated, error, setError }) {
         {verificationNotice && <p className="success-message" role="status">{verificationNotice}</p>}
         {!verificationPending && mode === 'register' && (
           <label>
-            Your name (max 150 characters)
-            <input required maxLength={150} autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+            Name
+            <input required maxLength={30} autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
           </label>
         )}
         {verificationPending ? (

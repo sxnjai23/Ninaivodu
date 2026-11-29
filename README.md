@@ -22,10 +22,13 @@ filesystem is not durable by default; configure a persistent database before
 relying on hosted data.
 
 New accounts must verify their email with a one-time code before signing in.
-Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`,
-`SMTP_FROM_EMAIL`, and `SMTP_USE_TLS` in `backend\.env` locally and in the
-backend service's environment on Render. Use the SMTP credentials from your
-email provider; keep the password secret and out of source control.
+Set `SMTP_FROM_EMAIL` to a verified sender in Brevo. On Render, set
+`BREVO_API_KEY` in the backend service's environment; the app uses Brevo's HTTPS
+transactional-email API when this key is present. Render Free services block
+outbound SMTP ports 25, 465, and 587, so SMTP configuration alone will time out
+there. For local development or other hosts, SMTP remains available through
+`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_USE_TLS`.
+Keep API keys and SMTP passwords secret and out of source control.
 
 ## Run the React frontend
 
