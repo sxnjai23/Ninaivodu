@@ -41,12 +41,11 @@ def client(monkeypatch):
     test_engine.dispose()
 
 
-def register_and_login(client, email="nina@example.com", username="nina"):
+def register_and_login(client, email="nina@example.com"):
     register = client.post(
         "/auth/register",
         json={
             "email": email,
-            "username": username,
             "display_name": "Nina",
             "password": "secure-pass",
         },
@@ -70,7 +69,6 @@ def test_registration_requires_email_verification(client):
         "/auth/register",
         json={
             "email": "verify@example.com",
-            "username": "verify",
             "display_name": "Verify",
             "password": "secure-pass",
         },
@@ -115,7 +113,6 @@ def test_verification_code_locks_after_five_incorrect_attempts(client):
         "/auth/register",
         json={
             "email": "locked@example.com",
-            "username": "locked",
             "display_name": "Locked",
             "password": "secure-pass",
         },
@@ -151,7 +148,6 @@ def test_verification_code_expires(client, monkeypatch):
         "/auth/register",
         json={
             "email": "expired@example.com",
-            "username": "expired",
             "display_name": "Expired",
             "password": "secure-pass",
         },
@@ -184,7 +180,7 @@ def test_register_login_profile_and_memory_flow(client):
 
     profile = client.get("/auth/me", headers=headers)
     assert profile.status_code == 200
-    assert profile.json()["username"] == "nina"
+    assert profile.json()["display_name"] == "Nina"
 
     created = client.post(
         "/memories",
@@ -206,6 +202,39 @@ def test_register_login_profile_and_memory_flow(client):
     search = client.get("/memories/search?q=remembered", headers=headers)
     assert search.status_code == 200
     assert len(search.json()) == 1
+
+
+def test_profile_and_preferences_are_user_scoped(client):
+    token = register_and_login(client)
+    headers = auth_headers(token)
+
+    updated_profile = client.patch(
+        "/auth/me",
+        headers=headers,
+        json={"display_name": "Nina Doe", "bio": "Planning one day at a time."},
+    )
+    assert updated_profile.status_code == 200
+    assert updated_profile.json()["display_name"] == "Nina Doe"
+    assert updated_profile.json()["bio"] == "Planning one day at a time."
+
+    defaults = client.get("/auth/me/preferences", headers=headers)
+    assert defaults.status_code == 200
+    assert defaults.json() == {"dark_theme": False, "streak_emoji": "🔥"}
+
+    updated_preferences = client.patch(
+        "/auth/me/preferences",
+        headers=headers,
+        json={"dark_theme": True, "streak_emoji": "🌙"},
+    )
+    assert updated_preferences.status_code == 200
+    assert updated_preferences.json() == {"dark_theme": True, "streak_emoji": "🌙"}
+
+    other_token = register_and_login(client, email="other@example.com")
+    other_preferences = client.get(
+        "/auth/me/preferences",
+        headers=auth_headers(other_token),
+    )
+    assert other_preferences.json() == {"dark_theme": False, "streak_emoji": "🔥"}
 
 
 def test_notification_flow(client):
@@ -249,7 +278,6 @@ def test_task_crud_and_user_isolation(client):
     other_token = register_and_login(
         client,
         email="other@example.com",
-        username="other",
     )
     hidden = client.get(f"/tasks/{task['id']}", headers=auth_headers(other_token))
     assert hidden.status_code == 404
@@ -308,7 +336,6 @@ def test_diary_entry_create_update_list_delete_and_privacy(client):
     other_token = register_and_login(
         client,
         email="other@example.com",
-        username="other",
     )
     hidden = client.get(f"/diary/{date}", headers=auth_headers(other_token))
     assert hidden.status_code == 404

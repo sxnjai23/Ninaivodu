@@ -1,13 +1,18 @@
 from datetime import date, datetime, time
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
 class UserCreate(BaseModel):
     email: EmailStr
-    username: str = Field(min_length=3, max_length=100)
     display_name: str = Field(min_length=1, max_length=150)
     password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def trim_display_name(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
 
 
 class UserLogin(BaseModel):
@@ -28,6 +33,28 @@ class UserUpdate(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=150)
     bio: str | None = Field(default=None, max_length=1000)
     avatar_url: str | None = Field(default=None, max_length=500)
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def trim_display_name(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+
+class UserPreferencesUpdate(BaseModel):
+    dark_theme: bool | None = None
+    streak_emoji: str | None = Field(default=None, min_length=1, max_length=8)
+
+    @field_validator("streak_emoji", mode="before")
+    @classmethod
+    def trim_streak_emoji(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+
+class UserPreferencesResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    dark_theme: bool
+    streak_emoji: str
 
 
 class UserResponse(BaseModel):

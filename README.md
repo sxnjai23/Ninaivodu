@@ -50,6 +50,7 @@ before deploying.
 - `POST /auth/login`
 - `GET /auth/me`
 - `PATCH /auth/me`
+- `GET|PATCH /auth/me/preferences` for account-wide theme and streak emoji settings
 - `GET /memories/feed`
 - `POST /memories`
 - `GET /memories/search?q=...`
