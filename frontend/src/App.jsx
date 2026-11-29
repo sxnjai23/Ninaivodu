@@ -41,7 +41,7 @@ const SUPPORT_UPI_URL = `upi://pay?${new URLSearchParams({
   pa: 'sanji232005@okaxis',
   pn: 'Sanjii',
   cu: 'INR',
-  tn: 'Support Ninaivodu developer',
+  tn: 'Support Ninaivedu developer',
 })}`
 const CONFETTI_COLORS = ['#2d6a66', '#e9b872', '#d98272', '#8a9b70', '#9c85bd']
 const CONFETTI_PIECES = Array.from({ length: 48 }, (_, index) => ({
@@ -353,9 +353,9 @@ function Sidebar({ view, setView, openAdd, user }) {
 
   return (
     <aside className="sidebar">
-      <button className="brand" onClick={() => setView('dashboard')} aria-label="Ninaivodu home">
+      <button className="brand" onClick={() => setView('dashboard')} aria-label="Ninaivedu home">
         <img src="/ninaivodu-logo.png" alt="" />
-        <span>Ninaivodu</span>
+        <span>Ninaivedu</span>
       </button>
       <nav className="main-nav" aria-label="Main navigation">
         {items.map(({ id, label, icon: Icon, mobileOnly }) => (
@@ -1296,7 +1296,7 @@ function ProfilePage({
         </section>
         <section className="profile-settings-group profile-support-group" aria-labelledby="support-developer-title">
           <h3 id="support-developer-title">Support the developer</h3>
-          <p>If Ninaivodu helps you, you can support its development with a UPI payment.</p>
+          <p>If Ninaivedu helps you, you can support its development with a UPI payment.</p>
           <a className="support-developer-link primary-button" href={SUPPORT_UPI_URL}>
             <Heart size={18} /> Support Sanjii
           </a>
@@ -1319,7 +1319,7 @@ function ProfilePage({
             <header>
               <div>
                 <p className="eyebrow">About the app</p>
-                <h2 id="about-modal-title">Ninaivodu</h2>
+                <h2 id="about-modal-title">Ninaivedu</h2>
               </div>
               <button type="button" className="icon-button" onClick={() => setAboutOpen(false)} aria-label="Close about dialog">
                 <X />
@@ -1493,7 +1493,7 @@ function AuthScreen({ onAuthenticated, error, setError }) {
       >
         <span className="auth-brand">
           <img src="/ninaivodu-logo.png" alt="" />
-          <span>Ninaivodu</span>
+          <span>Ninaivedu</span>
         </span>
         <p className="eyebrow">
           {verificationPending
@@ -1636,7 +1636,7 @@ function AuthScreen({ onAuthenticated, error, setError }) {
               setMode((current) => current === 'login' ? 'register' : 'login')
             }}
           >
-            {mode === 'login' ? 'New to Ninaivodu? Create an account' : 'Already have an account? Sign in'}
+            {mode === 'login' ? 'New to Ninaivedu? Create an account' : 'Already have an account? Sign in'}
           </button>
           </>
         )}
@@ -1944,7 +1944,7 @@ export default function App() {
   if (loading) {
     return (
       <main className="loading-screen" aria-live="polite">
-        <div className="loading-panel" role="status" aria-label="Loading Ninaivodu">
+        <div className="loading-panel" role="status" aria-label="Loading Ninaivedu">
           <div className="loading-logo-ring">
             <img className="loading-logo" src="/ninaivodu-logo.png" alt="" />
           </div>

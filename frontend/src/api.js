@@ -10,7 +10,7 @@ async function request(path, { token, ...options } = {}) {
   try {
     response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers })
   } catch {
-    throw new Error('Could not reach the Ninaivodu API. Check the API URL and your connection.')
+    throw new Error('Could not reach the Ninaivedu API. Check the API URL and your connection.')
   }
 
   if (!response.ok) {
