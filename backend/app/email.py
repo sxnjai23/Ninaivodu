@@ -1,8 +1,11 @@
+import logging
 import smtplib
 import ssl
 from email.message import EmailMessage
 
 from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 class EmailDeliveryError(Exception):
@@ -32,4 +35,13 @@ def send_verification_email(recipient: str, code: str) -> None:
                 smtp.login(settings.smtp_username, settings.smtp_password)
             smtp.send_message(message)
     except (OSError, smtplib.SMTPException) as error:
+        smtp_code = getattr(error, "smtp_code", None)
+        if smtp_code is None:
+            logger.error("Verification email delivery failed (%s)", type(error).__name__)
+        else:
+            logger.error(
+                "Verification email delivery failed (%s, SMTP status %s)",
+                type(error).__name__,
+                smtp_code,
+            )
         raise EmailDeliveryError("Could not send the verification email. Please try again later.") from error

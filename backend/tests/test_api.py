@@ -306,6 +306,19 @@ def test_local_frontend_cors_preflight(client):
     assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
 
 
+def test_capacitor_cors_preflight(client):
+    response = client.options(
+        "/auth/me",
+        headers={
+            "Origin": "https://localhost",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "authorization",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "https://localhost"
+
+
 def test_diary_entry_create_update_list_delete_and_privacy(client):
     token = register_and_login(client)
     headers = auth_headers(token)

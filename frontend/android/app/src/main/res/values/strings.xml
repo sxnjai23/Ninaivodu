@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Ninaivodu</string>
+    <string name="title_activity_main">Ninaivodu</string>
+    <string name="package_name">com.ninaivodu.app</string>
+    <string name="custom_url_scheme">com.ninaivodu.app</string>
+</resources>
