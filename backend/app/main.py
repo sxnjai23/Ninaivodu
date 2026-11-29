@@ -18,6 +18,7 @@ app.add_middleware(
 )
 
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+app.mount("/avatar", StaticFiles(directory=str(users.AVATAR_DIR)), name="avatar")
 app.include_router(users.router)
 app.include_router(tasks.router)
 app.include_router(diary.router)
