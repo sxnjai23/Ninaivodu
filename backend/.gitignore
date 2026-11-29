@@ -6,3 +6,5 @@ ninaivodu.db
 .venv/
 uploads/*
 !uploads/.gitkeep
+avatar/*
+!avatar/.gitkeep

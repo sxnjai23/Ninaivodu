@@ -1,5 +1,9 @@
+from io import BytesIO
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -62,6 +66,49 @@ def register_and_login(client, email="nina@example.com"):
     )
     assert login.status_code == 200
     return login.json()["access_token"]
+
+
+def make_avatar_image():
+    image = Image.new("RGB", (800, 400), color=(45, 106, 102))
+    content = BytesIO()
+    image.save(content, format="PNG")
+    return content.getvalue()
+
+
+def test_profile_avatar_upload_and_remove(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(users_router, "AVATAR_DIR", tmp_path)
+    token = register_and_login(client, "avatar@example.com")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    uploaded = client.post(
+        "/auth/me/avatar",
+        headers=headers,
+        files={"file": ("portrait.png", make_avatar_image(), "image/png")},
+    )
+
+    assert uploaded.status_code == 200
+    avatar_url = uploaded.json()["avatar_url"]
+    assert avatar_url.startswith("/avatar/")
+    stored_image = tmp_path / Path(avatar_url).name
+    assert stored_image.is_file()
+    with Image.open(stored_image) as image:
+        assert image.format == "WEBP"
+        assert image.size == (512, 256)
+
+    removed = client.delete("/auth/me/avatar", headers=headers)
+    assert removed.status_code == 200
+    assert removed.json()["avatar_url"] is None
+    assert not stored_image.exists()
+
+
+def test_profile_avatar_rejects_non_image_content(client):
+    token = register_and_login(client, "invalid-avatar@example.com")
+    response = client.post(
+        "/auth/me/avatar",
+        headers={"Authorization": f"Bearer {token}"},
+        files={"file": ("fake.png", b"not an image", "image/png")},
+    )
+    assert response.status_code == 415
 
 
 def test_registration_requires_email_verification(client):
@@ -242,6 +289,13 @@ def test_profile_and_preferences_are_user_scoped(client):
     defaults = client.get("/auth/me/preferences", headers=headers)
     assert defaults.status_code == 200
     assert defaults.json() == {"dark_theme": False, "streak_emoji": "🔥"}
+
+    invalid_preferences = client.patch(
+        "/auth/me/preferences",
+        headers=headers,
+        json={"streak_emoji": "💩"},
+    )
+    assert invalid_preferences.status_code == 422
 
     updated_preferences = client.patch(
         "/auth/me/preferences",

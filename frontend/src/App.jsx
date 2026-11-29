@@ -1,25 +1,46 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookOpen,
+  Camera,
   CalendarDays,
   Check,
   ChevronLeft,
   ChevronRight,
+  Flame,
+  Flower2,
+  Gem,
+  Heart,
   House,
+  Leaf,
   ListChecks,
   LogOut,
   Save,
   Plus,
   Search,
+  Star,
+  Target,
   Sun,
   Moon,
   Trash2,
+  Zap,
   X,
 } from 'lucide-react'
-import { api, toPlannerTask } from './api'
+import { api, resolveMediaUrl, toPlannerTask } from './api'
 import './App.css'
 
 const DEFAULT_PREFERENCES = { dark_theme: false, streak_emoji: '🔥' }
+const STREAK_ICON_OPTIONS = [
+  { value: '🔥', label: 'Flame', Icon: Flame },
+  { value: '⭐', label: 'Star', Icon: Star },
+  { value: '❤️', label: 'Heart', Icon: Heart },
+  { value: '🌿', label: 'Leaf', Icon: Leaf },
+  { value: '💎', label: 'Gem', Icon: Gem },
+  { value: '🌙', label: 'Moon', Icon: Moon },
+  { value: '☀️', label: 'Sun', Icon: Sun },
+  { value: '⚡', label: 'Lightning', Icon: Zap },
+  { value: '🎯', label: 'Target', Icon: Target },
+  { value: '🌸', label: 'Flower', Icon: Flower2 },
+]
 
 function localDateString(date = new Date()) {
   const year = date.getFullYear()
@@ -35,6 +56,34 @@ function formatLongDate(date) {
     month: 'long',
     year: 'numeric',
   })
+}
+
+function getAvatarInitials(displayName) {
+  const words = displayName.trim().split(/\s+/).filter(Boolean)
+  return words.slice(0, 2).map((word) => [...word][0] || '').join('').toLocaleUpperCase()
+}
+
+function getStreakIconOption(value) {
+  return STREAK_ICON_OPTIONS.find((option) => option.value === value) || STREAK_ICON_OPTIONS[0]
+}
+
+function StreakIcon({ value, size = 15 }) {
+  const Icon = getStreakIconOption(value).Icon
+  return <Icon size={size} strokeWidth={2.25} aria-hidden="true" />
+}
+
+function UserAvatar({ user, className = '' }) {
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState('')
+  const imageUrl = user.avatar_url && failedAvatarUrl !== user.avatar_url
+    ? resolveMediaUrl(user.avatar_url)
+    : ''
+  return (
+    <span className={`avatar ${className}`.trim()} role="img" aria-label={`${user.display_name} profile picture`}>
+      {imageUrl
+        ? <img src={imageUrl} alt="" onError={() => setFailedAvatarUrl(user.avatar_url)} />
+        : getAvatarInitials(user.display_name)}
+    </span>
+  )
 }
 
 function getTaskStreak(tasks, today) {
@@ -140,13 +189,11 @@ function Dashboard({ tasks, setView, toggleTask, removeTask, user, preferences, 
           <div className="dashboard-identity">
             <strong>{user.display_name}</strong>
             <span className="streak-badge" title={`${streak} day task streak`} aria-label={`${streak} day task streak`}>
-              <span aria-hidden="true">{preferences.streak_emoji}</span>
+              <span className="streak-icon"><StreakIcon value={preferences.streak_emoji} /></span>
               <span>{streak}</span>
             </span>
           </div>
-          <span className="avatar" aria-label={user.display_name}>
-            {user.display_name.slice(0, 1).toUpperCase()}
-          </span>
+          <UserAvatar user={user} />
         </div>
       </header>
 
@@ -478,14 +525,57 @@ function AddTaskModal({ close, addTask, today }) {
   )
 }
 
-function ProfileModal({ user, preferences, close, saveProfile, savePreferences }) {
+function ProfileModal({
+  user,
+  preferences,
+  close,
+  saveProfile,
+  savePreferences,
+  saveAvatar,
+  removeAvatar,
+}) {
   const [displayName, setDisplayName] = useState(user.display_name)
   const [bio, setBio] = useState(user.bio || '')
-  const [streakEmoji, setStreakEmoji] = useState(preferences.streak_emoji)
+  const [streakEmoji, setStreakEmoji] = useState(getStreakIconOption(preferences.streak_emoji).value)
   const [savingProfile, setSavingProfile] = useState(false)
   const [savingEmoji, setSavingEmoji] = useState(false)
+  const [savingAvatar, setSavingAvatar] = useState(false)
+  const [removingAvatar, setRemovingAvatar] = useState(false)
   const [profileError, setProfileError] = useState('')
   const [profileNotice, setProfileNotice] = useState('')
+  const avatarInputRef = useRef(null)
+
+  async function uploadAvatar(event) {
+    const file = event.target.files?.[0]
+    if (!file) return
+    setSavingAvatar(true)
+    setProfileError('')
+    setProfileNotice('')
+    try {
+      await saveAvatar(file)
+      setProfileNotice('Profile picture updated.')
+    } catch (requestError) {
+      setProfileError(requestError.message)
+    } finally {
+      setSavingAvatar(false)
+      event.target.value = ''
+    }
+  }
+
+  async function clearAvatar() {
+    if (removingAvatar) return
+    setRemovingAvatar(true)
+    setProfileError('')
+    setProfileNotice('')
+    try {
+      await removeAvatar()
+      setProfileNotice('Profile picture removed.')
+    } catch (requestError) {
+      setProfileError(requestError.message)
+    } finally {
+      setRemovingAvatar(false)
+    }
+  }
 
   async function submitProfile(event) {
     event.preventDefault()
@@ -503,7 +593,7 @@ function ProfileModal({ user, preferences, close, saveProfile, savePreferences }
     }
   }
 
-  async function submitStreakEmoji(event) {
+  async function submitStreakIcon(event) {
     event.preventDefault()
     if (savingEmoji) return
     setSavingEmoji(true)
@@ -512,7 +602,7 @@ function ProfileModal({ user, preferences, close, saveProfile, savePreferences }
     try {
       const updated = await savePreferences({ streak_emoji: streakEmoji.trim() })
       setStreakEmoji(updated.streak_emoji)
-      setProfileNotice('Streak emoji saved.')
+      setProfileNotice('Streak icon saved.')
     } catch (requestError) {
       setProfileError(requestError.message)
     } finally {
@@ -532,6 +622,43 @@ function ProfileModal({ user, preferences, close, saveProfile, savePreferences }
         </header>
         {profileError && <p className="error-message" role="alert">{profileError}</p>}
         {profileNotice && <p className="success-message" role="status">{profileNotice}</p>}
+        <section className="profile-picture-panel" aria-label="Profile picture">
+          <UserAvatar user={user} className="profile-picture-avatar" />
+          <div className="profile-picture-details">
+            <h3>Profile picture</h3>
+            <p>JPG, PNG, or WebP up to 5 MB.</p>
+            <div className="profile-picture-actions">
+              <button
+                className="outline-button"
+                type="button"
+                onClick={() => avatarInputRef.current?.click()}
+                disabled={savingAvatar || removingAvatar}
+              >
+                <Camera size={16} />
+                {savingAvatar ? 'Uploading…' : user.avatar_url ? 'Change photo' : 'Add photo'}
+              </button>
+              {user.avatar_url && (
+                <button
+                  className="outline-button"
+                  type="button"
+                  onClick={clearAvatar}
+                  disabled={savingAvatar || removingAvatar}
+                >
+                  <Trash2 size={16} />
+                  {removingAvatar ? 'Removing…' : 'Remove'}
+                </button>
+              )}
+            </div>
+            <input
+              ref={avatarInputRef}
+              className="avatar-file-input"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={uploadAvatar}
+              aria-label="Choose a profile picture"
+            />
+          </div>
+        </section>
         <form className="profile-form" onSubmit={submitProfile}>
           <label>
             Name
@@ -549,23 +676,30 @@ function ProfileModal({ user, preferences, close, saveProfile, savePreferences }
             <Save size={17} /> {savingProfile ? 'Saving…' : 'Save profile'}
           </button>
         </form>
-        <form className="profile-streak-form" onSubmit={submitStreakEmoji}>
+        <form className="profile-streak-form" onSubmit={submitStreakIcon}>
           <div>
-            <h3>Streak emoji</h3>
-            <p>Choose the emoji shown with your task streak.</p>
+            <h3>Streak icon</h3>
+            <p>Choose one of 10 monochrome symbols for your streak.</p>
           </div>
-          <label>
-            Favorite emoji
-            <input
-              type="text"
-              maxLength={16}
-              value={streakEmoji}
-              onChange={(event) => setStreakEmoji(event.target.value)}
-              aria-label="Favorite streak emoji"
-            />
-          </label>
-          <button className="outline-button" type="submit" disabled={savingEmoji || !streakEmoji.trim()}>
-            {savingEmoji ? 'Saving…' : 'Save emoji'}
+          <div className="streak-icon-options" role="radiogroup" aria-label="Choose a streak icon">
+            {STREAK_ICON_OPTIONS.map(({ value, label, Icon }) => (
+              <button
+                className={`streak-icon-option ${streakEmoji === value ? 'selected' : ''}`}
+                type="button"
+                role="radio"
+                aria-checked={streakEmoji === value}
+                aria-label={label}
+                title={label}
+                key={value}
+                onClick={() => setStreakEmoji(value)}
+              >
+                <Icon size={19} strokeWidth={2} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+          <button className="outline-button" type="submit" disabled={savingEmoji}>
+            {savingEmoji ? 'Saving…' : 'Save icon'}
           </button>
         </form>
       </section>
@@ -869,6 +1003,18 @@ export default function App() {
     return updated
   }
 
+  async function saveAvatar(file) {
+    const updated = await api.uploadAvatar(token, file)
+    setUser(updated)
+    return updated
+  }
+
+  async function removeAvatar() {
+    const updated = await api.deleteAvatar(token)
+    setUser(updated)
+    return updated
+  }
+
   async function savePreferences(updates) {
     const updated = await api.updatePreferences(token, updates)
     setPreferences(updated)
@@ -937,6 +1083,8 @@ export default function App() {
             close={() => setProfileOpen(false)}
             saveProfile={saveProfile}
             savePreferences={savePreferences}
+            saveAvatar={saveAvatar}
+            removeAvatar={removeAvatar}
           />
         )}
       </div>

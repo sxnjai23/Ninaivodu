@@ -5,5 +5,7 @@ __pycache__/
 ninaivodu.db
 backend/uploads/*
 !backend/uploads/.gitkeep
+backend/avatar/*
+!backend/avatar/.gitkeep
 frontend/node_modules/
 frontend/dist/

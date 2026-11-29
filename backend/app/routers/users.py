@@ -1,9 +1,17 @@
 import hashlib
 import hmac
+import io
+import logging
+import re
 import secrets
 import time
+import uuid
+import warnings
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from PIL import Image, ImageOps, UnidentifiedImageError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.auth import create_access_token, get_current_user, hash_password, verify_password
@@ -25,9 +33,65 @@ from app.schemas import (
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
+logger = logging.getLogger(__name__)
+AVATAR_DIR = Path(__file__).resolve().parents[2] / "avatar"
+AVATAR_DIR.mkdir(parents=True, exist_ok=True)
+MAX_AVATAR_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_AVATAR_DIMENSION = 4096
+MAX_AVATAR_PIXELS = 16_000_000
+AVATAR_SIZE = (512, 512)
+ALLOWED_AVATAR_FORMATS = {"JPEG", "PNG", "WEBP"}
+
 OTP_EXPIRY_SECONDS = 10 * 60
 OTP_RESEND_COOLDOWN_SECONDS = 60
 OTP_MAX_ATTEMPTS = 5
+
+
+def normalize_avatar(content: bytes) -> bytes:
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(content)) as image:
+                if image.format not in ALLOWED_AVATAR_FORMATS:
+                    raise HTTPException(
+                        status_code=415,
+                        detail="Upload a JPEG, PNG, or WebP image.",
+                    )
+                if (
+                    image.width > MAX_AVATAR_DIMENSION
+                    or image.height > MAX_AVATAR_DIMENSION
+                    or image.width * image.height > MAX_AVATAR_PIXELS
+                ):
+                    raise HTTPException(status_code=413, detail="Image dimensions are too large.")
+                image.verify()
+
+            with Image.open(io.BytesIO(content)) as image:
+                image = ImageOps.exif_transpose(image)
+                image.thumbnail(AVATAR_SIZE, Image.Resampling.LANCZOS)
+                output = io.BytesIO()
+                image.convert("RGBA").save(output, format="WEBP", quality=85, method=6)
+                return output.getvalue()
+    except HTTPException:
+        raise
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
+        raise HTTPException(status_code=413, detail="Image dimensions are too large.") from error
+    except (UnidentifiedImageError, OSError, ValueError) as error:
+        raise HTTPException(
+            status_code=415,
+            detail="Upload a valid JPEG, PNG, or WebP image.",
+        ) from error
+
+
+def remove_stored_avatar(user_id: int, avatar_url: str | None) -> None:
+    if not avatar_url:
+        return
+    filename = Path(avatar_url).name
+    if not re.fullmatch(rf"{user_id}-[0-9a-f]{{32}}\.webp", filename):
+        return
+    try:
+        (AVATAR_DIR / filename).unlink(missing_ok=True)
+    except OSError as error:
+        logger.error("Could not remove an obsolete avatar (%s)", type(error).__name__)
 
 
 def hash_verification_code(email: str, code: str) -> str:
@@ -146,6 +210,54 @@ def update_me(
         setattr(current_user, field, value)
     db.commit()
     db.refresh(current_user)
+    return current_user
+
+
+@router.post("/me/avatar", response_model=UserResponse)
+async def upload_my_avatar(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    content = await file.read(MAX_AVATAR_UPLOAD_BYTES + 1)
+    if len(content) > MAX_AVATAR_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Avatar image must be 5 MB or smaller.")
+    if not content:
+        raise HTTPException(status_code=400, detail="Choose an image to upload.")
+
+    normalized = normalize_avatar(content)
+    filename = f"{current_user.id}-{uuid.uuid4().hex}.webp"
+    new_avatar_url = f"/avatar/{filename}"
+    AVATAR_DIR.mkdir(parents=True, exist_ok=True)
+    destination = AVATAR_DIR / filename
+    destination.write_bytes(normalized)
+    previous_avatar_url = current_user.avatar_url
+    current_user.avatar_url = new_avatar_url
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        remove_stored_avatar(current_user.id, new_avatar_url)
+        raise
+    db.refresh(current_user)
+    remove_stored_avatar(current_user.id, previous_avatar_url)
+    return current_user
+
+
+@router.delete("/me/avatar", response_model=UserResponse)
+def delete_my_avatar(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    previous_avatar_url = current_user.avatar_url
+    current_user.avatar_url = None
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise
+    db.refresh(current_user)
+    remove_stored_avatar(current_user.id, previous_avatar_url)
     return current_user
 
 

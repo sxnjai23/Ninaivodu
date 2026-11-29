@@ -3,6 +3,10 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+ALLOWED_STREAK_EMOJIS = frozenset(
+    {"🔥", "⭐", "❤️", "🌿", "💎", "🌙", "☀️", "⚡", "🎯", "🌸"}
+)
+
 
 class UserCreate(BaseModel):
     email: EmailStr
@@ -48,6 +52,13 @@ class UserPreferencesUpdate(BaseModel):
     @classmethod
     def trim_streak_emoji(cls, value: Any) -> Any:
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("streak_emoji")
+    @classmethod
+    def validate_streak_emoji(cls, value: str | None) -> str | None:
+        if value is not None and value not in ALLOWED_STREAK_EMOJIS:
+            raise ValueError("Choose a streak icon from the available options.")
+        return value
 
 
 class UserPreferencesResponse(BaseModel):

@@ -21,6 +21,10 @@ The API uses SQLite locally. For Render, set `JWT_SECRET_KEY` to a new secret an
 filesystem is not durable by default; configure a persistent database before
 relying on hosted data.
 
+Profile photos are validated, resized to at most 512 px, converted to WebP, and
+stored in `backend\avatar`. Render's local filesystem is ephemeral, so use a
+persistent disk or object storage if avatars must survive redeploys.
+
 New accounts must verify their email with a one-time code before signing in.
 Set `SMTP_FROM_EMAIL` to a verified sender in Brevo. On Render, set
 `BREVO_API_KEY` in the backend service's environment; the app uses Brevo's HTTPS
@@ -50,11 +54,12 @@ before deploying.
 The Android app packages the React frontend with Capacitor and connects to the
 backend URL in `frontend\.env.production`.
 
-1. Install JDK 21 and Android Studio with its Android SDK, then set `JAVA_HOME`
-   to JDK 21 and `ANDROID_HOME` to your Android SDK folder.
-2. Ensure the backend's Render `CORS_ORIGINS` includes `https://localhost` as
-   well as any web frontend origin.
-3. Build the APK:
+1. Install Node.js, JDK 21, and Android Studio with its Android SDK.
+2. Set `JAVA_HOME` to JDK 21 and `ANDROID_HOME` to your Android SDK folder.
+3. Ensure `frontend\.env.production` points to the deployed backend and the
+   backend's Render `CORS_ORIGINS` includes `https://localhost` plus any web
+   frontend origin.
+4. From the `frontend` folder, install dependencies and build the APK:
 
    ```powershell
    Set-Location frontend
@@ -64,6 +69,8 @@ backend URL in `frontend\.env.production`.
 
 The debug APK is written to
 `frontend\android\app\build\outputs\apk\debug\app-debug.apk`.
+The launcher icon sources are in `frontend\assets`. To regenerate the Android
+icons after changing the logo, run `npm run android:icons` from `frontend`.
 
 ## Main endpoints
 
@@ -73,7 +80,8 @@ The debug APK is written to
 - `POST /auth/login`
 - `GET /auth/me`
 - `PATCH /auth/me`
-- `GET|PATCH /auth/me/preferences` for account-wide theme and streak emoji settings
+- `POST|DELETE /auth/me/avatar` to upload or remove your profile picture
+- `GET|PATCH /auth/me/preferences` for account-wide theme and streak icon settings
 - `GET /memories/feed`
 - `POST /memories`
 - `GET /memories/search?q=...`

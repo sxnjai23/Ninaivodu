@@ -2,7 +2,8 @@ const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').r
 
 async function request(path, { token, ...options } = {}) {
   const headers = new Headers(options.headers)
-  if (options.body !== undefined) headers.set('Content-Type', 'application/json')
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
+  if (options.body !== undefined && !isFormData) headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
   let response
@@ -52,6 +53,12 @@ export const api = {
     token,
     body: JSON.stringify(updates),
   }),
+  uploadAvatar: (token, file) => {
+    const body = new FormData()
+    body.append('file', file)
+    return request('/auth/me/avatar', { method: 'POST', token, body })
+  },
+  deleteAvatar: (token) => request('/auth/me/avatar', { method: 'DELETE', token }),
   getPreferences: (token) => request('/auth/me/preferences', { token }),
   updatePreferences: (token, updates) => request('/auth/me/preferences', {
     method: 'PATCH',
@@ -77,6 +84,12 @@ export const api = {
     body: JSON.stringify(entry),
   }),
   deleteDiaryEntry: (token, date) => request(`/diary/${date}`, { method: 'DELETE', token }),
+}
+
+export function resolveMediaUrl(url) {
+  if (!url) return ''
+  if (/^https?:\/\//i.test(url)) return url
+  return `${API_BASE_URL}${url.startsWith('/') ? url : `/${url}`}`
 }
 
 export function toPlannerTask(task) {
