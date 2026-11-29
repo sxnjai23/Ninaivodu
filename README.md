@@ -42,6 +42,26 @@ The frontend reads `VITE_API_URL` at build time. Locally it defaults to
 origin (for example, `https://ninaivodu-api.onrender.com`) on the Static Site
 before deploying.
 
+## Build the Android debug APK
+
+The Android app packages the React frontend with Capacitor and connects to the
+backend URL in `frontend\.env.production`.
+
+1. Install JDK 21 and Android Studio with its Android SDK, then set `JAVA_HOME`
+   to JDK 21 and `ANDROID_HOME` to your Android SDK folder.
+2. Ensure the backend's Render `CORS_ORIGINS` includes `https://localhost` as
+   well as any web frontend origin.
+3. Build the APK:
+
+   ```powershell
+   Set-Location frontend
+   npm install
+   npm run android:apk
+   ```
+
+The debug APK is written to
+`frontend\android\app\build\outputs\apk\debug\app-debug.apk`.
+
 ## Main endpoints
 
 - `POST /auth/register`

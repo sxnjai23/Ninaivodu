@@ -1,0 +1,8 @@
+{
+  "appId": "com.ninaivodu.app",
+  "appName": "Ninaivodu",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}
