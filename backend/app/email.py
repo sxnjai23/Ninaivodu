@@ -55,18 +55,49 @@ def _verification_email_html(code: str) -> str:
 </html>"""
 
 
-def send_verification_email(recipient: str, code: str) -> None:
-    if not settings.smtp_from_email:
-        raise EmailDeliveryError("Email verification is not configured on the server.")
+def _password_reset_email_html(code: str) -> str:
+    safe_code = escape(code)
+    return f"""\
+<!doctype html>
+<html lang="en">
+  <body style="margin:0;padding:0;background-color:#f4f6f3;font-family:Arial,Helvetica,sans-serif;color:#20211f;">
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0;">Your Ninaivodu password reset code expires in 10 minutes.</div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f6f3;">
+      <tr>
+        <td align="center" style="padding:36px 16px;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#ffffff;border:1px solid #e8ece7;border-radius:16px;">
+            <tr>
+              <td style="padding:36px 40px 32px;">
+                <p style="margin:0 0 28px;color:#245b56;font-size:15px;font-weight:700;letter-spacing:2px;">NINAIVODU</p>
+                <h1 style="margin:0 0 12px;color:#20211f;font-size:26px;line-height:1.3;">Reset your password</h1>
+                <p style="margin:0 0 26px;color:#656a66;font-size:16px;line-height:1.6;">Enter this code in Ninaivodu to choose a new password.</p>
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f2f7f5;border:1px solid #d9e8e4;border-radius:12px;">
+                  <tr>
+                    <td align="center" style="padding:20px 12px;">
+                      <span style="color:#245b56;font-size:34px;font-weight:700;letter-spacing:9px;">{safe_code}</span>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:22px 0 0;color:#656a66;font-size:14px;line-height:1.6;">This code expires in <strong style="color:#20211f;">10 minutes</strong> and can only be used once.</p>
+                <hr style="height:1px;margin:26px 0;border:0;background-color:#ecefe9;">
+                <p style="margin:0;color:#858b87;font-size:13px;line-height:1.6;">If you did not request a password reset, you can safely ignore this email.</p>
+              </td>
+            </tr>
+          </table>
+          <p style="margin:20px 0 0;color:#858b87;font-size:12px;line-height:1.5;">A more mindful day, one step at a time.</p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>"""
 
-    text_content = (
-        f"Your Ninaivodu verification code is {code}.\n\n"
-        "Enter it in Ninaivodu to verify your email address. It expires in 10 minutes.\n\n"
-        "If you did not create an account, you can ignore this email."
-    )
-    html_content = _verification_email_html(code)
+
+def _send_email(recipient: str, subject: str, text_content: str, html_content: str) -> None:
+    if not settings.smtp_from_email:
+        raise EmailDeliveryError("Email delivery is not configured on the server.")
+
     message = EmailMessage()
-    message["Subject"] = "Your Ninaivodu verification code"
+    message["Subject"] = subject
     message["From"] = settings.smtp_from_email
     message["To"] = recipient
     message.set_content(text_content)
@@ -94,18 +125,14 @@ def send_verification_email(recipient: str, code: str) -> None:
             with urlopen(request, timeout=10):
                 return
         except HTTPError as error:
-            logger.error("Verification email delivery failed (HTTP status %s)", error.code)
-            raise EmailDeliveryError(
-                "Could not send the verification email. Please try again later."
-            ) from error
+            logger.error("Email delivery failed (HTTP status %s)", error.code)
+            raise EmailDeliveryError("Could not send the email. Please try again later.") from error
         except (OSError, URLError) as error:
-            logger.error("Verification email delivery failed (%s)", type(error).__name__)
-            raise EmailDeliveryError(
-                "Could not send the verification email. Please try again later."
-            ) from error
+            logger.error("Email delivery failed (%s)", type(error).__name__)
+            raise EmailDeliveryError("Could not send the email. Please try again later.") from error
 
     if not settings.smtp_host:
-        raise EmailDeliveryError("Email verification is not configured on the server.")
+        raise EmailDeliveryError("Email delivery is not configured on the server.")
     if bool(settings.smtp_username) != bool(settings.smtp_password):
         raise EmailDeliveryError("SMTP username and password must both be configured.")
 
@@ -119,11 +146,38 @@ def send_verification_email(recipient: str, code: str) -> None:
     except (OSError, smtplib.SMTPException) as error:
         smtp_code = getattr(error, "smtp_code", None)
         if smtp_code is None:
-            logger.error("Verification email delivery failed (%s)", type(error).__name__)
+            logger.error("Email delivery failed (%s)", type(error).__name__)
         else:
             logger.error(
-                "Verification email delivery failed (%s, SMTP status %s)",
+                "Email delivery failed (%s, SMTP status %s)",
                 type(error).__name__,
                 smtp_code,
             )
-        raise EmailDeliveryError("Could not send the verification email. Please try again later.") from error
+        raise EmailDeliveryError("Could not send the email. Please try again later.") from error
+
+
+def send_verification_email(recipient: str, code: str) -> None:
+    _send_email(
+        recipient,
+        "Your Ninaivodu verification code",
+        (
+            f"Your Ninaivodu verification code is {code}.\n\n"
+            "Enter it in Ninaivodu to verify your email address. It expires in 10 minutes.\n\n"
+            "If you did not create an account, you can ignore this email."
+        ),
+        _verification_email_html(code),
+    )
+
+
+def send_password_reset_email(recipient: str, code: str) -> None:
+    _send_email(
+        recipient,
+        "Reset your Ninaivodu password",
+        (
+            f"Your Ninaivodu password reset code is {code}.\n\n"
+            "Enter it in Ninaivodu to choose a new password. It expires in 10 minutes "
+            "and can only be used once.\n\n"
+            "If you did not request a password reset, you can ignore this email."
+        ),
+        _password_reset_email_html(code),
+    )

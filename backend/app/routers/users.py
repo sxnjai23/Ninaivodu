@@ -11,17 +11,19 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from PIL import Image, ImageOps, UnidentifiedImageError
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.auth import create_access_token, get_current_user, hash_password, verify_password
 from app.config import settings
 from app.database import get_db
-from app.email import EmailDeliveryError, send_verification_email
-from app.models import EmailVerification, User, UserPreference
+from app.email import EmailDeliveryError, send_password_reset_email, send_verification_email
+from app.models import EmailVerification, PasswordReset, User, UserPreference
 from app.schemas import (
     EmailVerificationRequest,
     EmailVerificationResend,
+    PasswordResetConfirm,
     Token,
     UserCreate,
     UserLogin,
@@ -45,6 +47,7 @@ ALLOWED_AVATAR_FORMATS = {"JPEG", "PNG", "WEBP"}
 OTP_EXPIRY_SECONDS = 10 * 60
 OTP_RESEND_COOLDOWN_SECONDS = 60
 OTP_MAX_ATTEMPTS = 5
+PASSWORD_RESET_MESSAGE = "If an account exists for this email, password reset instructions will arrive shortly."
 
 
 def normalize_avatar(content: bytes) -> bytes:
@@ -107,10 +110,18 @@ def deliver_verification_code(email: str, code: str, db: Session) -> None:
         raise HTTPException(status_code=503, detail=str(error)) from error
 
 
+def deliver_password_reset_code(email: str, code: str, db: Session) -> None:
+    try:
+        send_password_reset_email(email, code)
+    except EmailDeliveryError as error:
+        db.rollback()
+        logger.error("Password reset email could not be delivered (%s)", type(error).__name__)
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 def register(payload: UserCreate, db: Session = Depends(get_db)):
     email = str(payload.email).lower()
-    existing = db.query(User).filter(User.email == email).first()
+    existing = db.query(User).filter(func.lower(User.email) == email).first()
     if existing:
         raise HTTPException(status_code=409, detail="Email is already registered")
 
@@ -121,7 +132,11 @@ def register(payload: UserCreate, db: Session = Depends(get_db)):
         hashed_password=hash_password(payload.password),
     )
     db.add(user)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Email is already registered") from error
 
     now = int(time.time())
     code = f"{secrets.randbelow(1_000_000):06d}"
@@ -185,9 +200,63 @@ def resend_verification(payload: EmailVerificationResend, db: Session = Depends(
     return {"message": "If your account needs verification, a code will be sent."}
 
 
+@router.post("/forgot-password")
+def forgot_password(payload: EmailVerificationResend, db: Session = Depends(get_db)):
+    email = str(payload.email).lower()
+    user = db.query(User).filter(func.lower(User.email) == email).first()
+    if not user or db.get(EmailVerification, user.id):
+        return {"message": PASSWORD_RESET_MESSAGE}
+
+    now = int(time.time())
+    reset = db.get(PasswordReset, user.id)
+    if reset and now - reset.sent_at < OTP_RESEND_COOLDOWN_SECONDS:
+        return {"message": PASSWORD_RESET_MESSAGE}
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    if not reset:
+        reset = PasswordReset(user_id=user.id)
+        db.add(reset)
+    reset.code_hash = hash_verification_code(email, code)
+    reset.expires_at = now + OTP_EXPIRY_SECONDS
+    reset.sent_at = now
+    reset.failed_attempts = 0
+    db.flush()
+    deliver_password_reset_code(email, code, db)
+    db.commit()
+    return {"message": PASSWORD_RESET_MESSAGE}
+
+
+@router.post("/reset-password")
+def reset_password(payload: PasswordResetConfirm, db: Session = Depends(get_db)):
+    email = str(payload.email).lower()
+    user = db.query(User).filter(func.lower(User.email) == email).first()
+    reset = db.get(PasswordReset, user.id) if user else None
+    if not reset:
+        raise HTTPException(status_code=400, detail="Invalid or expired reset code.")
+
+    now = int(time.time())
+    if reset.expires_at <= now:
+        db.delete(reset)
+        db.commit()
+        raise HTTPException(status_code=400, detail="Reset code expired. Request a new one.")
+    if reset.failed_attempts >= OTP_MAX_ATTEMPTS:
+        raise HTTPException(status_code=429, detail="Too many incorrect codes. Request a new one.")
+
+    expected_hash = hash_verification_code(email, payload.code)
+    if not hmac.compare_digest(reset.code_hash, expected_hash):
+        reset.failed_attempts += 1
+        db.commit()
+        raise HTTPException(status_code=400, detail="Invalid or expired reset code.")
+
+    user.hashed_password = hash_password(payload.new_password)
+    db.delete(reset)
+    db.commit()
+    return {"message": "Password updated. You can now sign in."}
+
+
 @router.post("/login", response_model=Token)
 def login(payload: UserLogin, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == str(payload.email).lower()).first()
+    user = db.query(User).filter(func.lower(User.email) == str(payload.email).lower()).first()
     if not user or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Incorrect email or password")
     if db.get(EmailVerification, user.id):

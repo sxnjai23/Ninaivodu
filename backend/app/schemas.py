@@ -33,6 +33,12 @@ class EmailVerificationResend(BaseModel):
     email: EmailStr
 
 
+class PasswordResetConfirm(BaseModel):
+    email: EmailStr
+    code: str = Field(pattern=r"^\d{6}$")
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 class UserUpdate(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=150)
     bio: str | None = Field(default=None, max_length=1000)

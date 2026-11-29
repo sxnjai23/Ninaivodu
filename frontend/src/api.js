@@ -43,6 +43,14 @@ export const api = {
     method: 'POST',
     body: JSON.stringify(details),
   }),
+  forgotPassword: (details) => request('/auth/forgot-password', {
+    method: 'POST',
+    body: JSON.stringify(details),
+  }),
+  resetPassword: (details) => request('/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify(details),
+  }),
   login: (credentials) => request('/auth/login', {
     method: 'POST',
     body: JSON.stringify(credentials),

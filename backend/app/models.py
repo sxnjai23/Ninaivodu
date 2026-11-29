@@ -34,6 +34,16 @@ class EmailVerification(Base):
     failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class PasswordReset(Base):
+    __tablename__ = "password_resets"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[int] = mapped_column(Integer)
+    sent_at: Mapped[int] = mapped_column(Integer)
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class UserPreference(Base):
     __tablename__ = "user_preferences"
 

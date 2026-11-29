@@ -26,6 +26,12 @@ stored in `backend\avatar`. Render's local filesystem is ephemeral, so use a
 persistent disk or object storage if avatars must survive redeploys.
 
 New accounts must verify their email with a one-time code before signing in.
+Registration email addresses are normalized and unique; signup names are limited
+to 30 characters in both the web and Android interfaces. Users can reset a
+forgotten password with a one-time email code from the sign-in screen.
+Browser sessions sign out after 10 minutes without activity. The Android app
+does not use this idle timeout; its login token retains the configured 7-day
+maximum lifetime unless the user signs out first.
 Set `SMTP_FROM_EMAIL` to a verified sender in Brevo. On Render, set
 `BREVO_API_KEY` in the backend service's environment; the app uses Brevo's HTTPS
 transactional-email API when this key is present. Render Free services block
@@ -77,6 +83,8 @@ icons after changing the logo, run `npm run android:icons` from `frontend`.
 - `POST /auth/register`
 - `POST /auth/verify-email`
 - `POST /auth/resend-verification`
+- `POST /auth/forgot-password`
+- `POST /auth/reset-password`
 - `POST /auth/login`
 - `GET /auth/me`
 - `PATCH /auth/me`
