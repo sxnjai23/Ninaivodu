@@ -9,3 +9,5 @@ backend/avatar/*
 !backend/avatar/.gitkeep
 frontend/node_modules/
 frontend/dist/
+agent.md
+

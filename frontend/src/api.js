@@ -92,6 +92,18 @@ export const api = {
     body: JSON.stringify(entry),
   }),
   deleteDiaryEntry: (token, date) => request(`/diary/${date}`, { method: 'DELETE', token }),
+  listNotes: (token) => request('/notes', { token }),
+  createNote: (token, note) => request('/notes', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(note),
+  }),
+  updateNote: (token, id, updates) => request(`/notes/${id}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(updates),
+  }),
+  deleteNote: (token, id) => request(`/notes/${id}`, { method: 'DELETE', token }),
 }
 
 export function resolveMediaUrl(url) {

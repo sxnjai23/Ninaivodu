@@ -181,3 +181,46 @@ class DiaryEntryResponse(BaseModel):
     content: str
     created_at: datetime
     updated_at: datetime
+
+
+class DrawingPoint(BaseModel):
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+
+
+class DrawingStroke(BaseModel):
+    points: list[DrawingPoint] = Field(min_length=1, max_length=5000)
+    color: str = Field(default="#20211f", pattern=r"^#[0-9a-fA-F]{6}$")
+    width: float = Field(default=0.012, ge=0.001, le=0.1)
+
+
+class NoteTextItem(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    font_size: float = Field(default=0.06, ge=0.02, le=0.15)
+    color: str = Field(default="#20211f", pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class NoteCreate(BaseModel):
+    title: str = Field(default="Untitled note", max_length=200)
+    content: str = Field(default="", max_length=100000)
+    drawing: list[DrawingStroke] = Field(default_factory=list, max_length=500)
+    text_items: list[NoteTextItem] = Field(default_factory=list, max_length=500)
+
+
+class NoteUpdate(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    content: str | None = Field(default=None, max_length=100000)
+    drawing: list[DrawingStroke] | None = Field(default=None, max_length=500)
+    text_items: list[NoteTextItem] | None = Field(default=None, max_length=500)
+
+
+class NoteResponse(BaseModel):
+    id: int
+    title: str
+    content: str
+    drawing: list[DrawingStroke]
+    text_items: list[NoteTextItem]
+    created_at: datetime
+    updated_at: datetime
