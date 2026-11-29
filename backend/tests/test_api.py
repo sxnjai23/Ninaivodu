@@ -28,7 +28,14 @@ def client(monkeypatch):
         "send_verification_email",
         lambda email, code: verification_codes.__setitem__(email, code),
     )
+    password_reset_codes = {}
+    monkeypatch.setattr(
+        users_router,
+        "send_password_reset_email",
+        lambda email, code: password_reset_codes.__setitem__(email, code),
+    )
     app.state.test_verification_codes = verification_codes
+    app.state.test_password_reset_codes = password_reset_codes
 
     def override_get_db():
         db = testing_session()
@@ -175,6 +182,97 @@ def test_registration_name_is_limited_to_30_characters(client):
         },
     )
     assert rejected.status_code == 422
+
+
+def test_registration_rejects_duplicate_email_case_insensitively(client):
+    registration = client.post(
+        "/auth/register",
+        json={
+            "email": "Same.Email@example.com",
+            "display_name": "First",
+            "password": "secure-pass",
+        },
+    )
+    assert registration.status_code == 201
+
+    duplicate = client.post(
+        "/auth/register",
+        json={
+            "email": "same.email@EXAMPLE.com",
+            "display_name": "Second",
+            "password": "another-pass",
+        },
+    )
+    assert duplicate.status_code == 409
+    assert len(client.app.state.test_verification_codes) == 1
+
+
+def test_password_reset_changes_password_and_is_single_use(client):
+    email = "reset@example.com"
+    register_and_login(client, email)
+    request = client.post("/auth/forgot-password", json={"email": email.upper()})
+    assert request.status_code == 200
+    assert request.json()["message"] == (
+        "If an account exists for this email, password reset instructions will arrive shortly."
+    )
+    code = client.app.state.test_password_reset_codes[email]
+
+    reset = client.post(
+        "/auth/reset-password",
+        json={"email": email, "code": code, "new_password": "new-secure-pass"},
+    )
+    assert reset.status_code == 200
+    assert reset.json()["message"] == "Password updated. You can now sign in."
+
+    old_password_login = client.post(
+        "/auth/login",
+        json={"email": email, "password": "secure-pass"},
+    )
+    assert old_password_login.status_code == 401
+    new_password_login = client.post(
+        "/auth/login",
+        json={"email": email, "password": "new-secure-pass"},
+    )
+    assert new_password_login.status_code == 200
+
+    reused_code = client.post(
+        "/auth/reset-password",
+        json={"email": email, "code": code, "new_password": "another-secure-pass"},
+    )
+    assert reused_code.status_code == 400
+
+
+def test_forgot_password_does_not_disclose_unknown_email(client):
+    unknown_response = client.post(
+        "/auth/forgot-password",
+        json={"email": "unknown@example.com"},
+    )
+    register_and_login(client, "known@example.com")
+    known_response = client.post(
+        "/auth/forgot-password",
+        json={"email": "known@example.com"},
+    )
+
+    assert unknown_response.status_code == known_response.status_code == 200
+    assert unknown_response.json() == known_response.json()
+
+
+def test_forgot_password_does_not_disclose_email_delivery_failure(client, monkeypatch):
+    register_and_login(client, "mail-failure@example.com")
+
+    def fail_delivery(email, code):
+        raise users_router.EmailDeliveryError("provider unavailable")
+
+    monkeypatch.setattr(users_router, "send_password_reset_email", fail_delivery)
+    response = client.post(
+        "/auth/forgot-password",
+        json={"email": "mail-failure@example.com"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "message": "If an account exists for this email, password reset instructions will arrive shortly."
+    }
 
 
 def test_verification_code_locks_after_five_incorrect_attempts(client):

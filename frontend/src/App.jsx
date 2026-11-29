@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Capacitor } from '@capacitor/core'
 import {
   BookOpen,
   Camera,
@@ -19,16 +20,20 @@ import {
   Search,
   Star,
   Target,
+  UserRound,
   Sun,
   Moon,
   Trash2,
   Zap,
   X,
 } from 'lucide-react'
+import Cropper from 'react-easy-crop'
 import { api, resolveMediaUrl, toPlannerTask } from './api'
 import './App.css'
 
 const DEFAULT_PREFERENCES = { dark_theme: false, streak_emoji: '🔥' }
+const BROWSER_IDLE_TIMEOUT_MS = 10 * 60 * 1000
+const LAST_ACTIVITY_STORAGE_KEY = 'ninaivodu_last_activity'
 const STREAK_ICON_OPTIONS = [
   { value: '🔥', label: 'Flame', Icon: Flame },
   { value: '⭐', label: 'Star', Icon: Star },
@@ -86,6 +91,42 @@ function UserAvatar({ user, className = '' }) {
   )
 }
 
+function cropImageToFile(imageSource, cropArea) {
+  return new Promise((resolve, reject) => {
+    const image = new Image()
+    image.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 512
+      canvas.height = 512
+      const context = canvas.getContext('2d')
+      if (!context) {
+        reject(new Error('Could not prepare the cropped photo. Please try another image.'))
+        return
+      }
+      context.drawImage(
+        image,
+        cropArea.x,
+        cropArea.y,
+        cropArea.width,
+        cropArea.height,
+        0,
+        0,
+        canvas.width,
+        canvas.height,
+      )
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          reject(new Error('Could not prepare the cropped photo. Please try again.'))
+          return
+        }
+        resolve(new File([blob], 'profile-photo.jpg', { type: 'image/jpeg' }))
+      }, 'image/jpeg', 0.92)
+    }
+    image.onerror = () => reject(new Error('Could not read that image. Please choose another one.'))
+    image.src = imageSource
+  })
+}
+
 function getTaskStreak(tasks, today) {
   const completedDays = new Set(
     tasks.filter((task) => task.done && task.date <= today).map((task) => task.date),
@@ -101,12 +142,13 @@ function getTaskStreak(tasks, today) {
   return streak
 }
 
-function Sidebar({ view, setView, openAdd }) {
+function Sidebar({ view, setView, openAdd, user }) {
   const items = [
     { id: 'dashboard', label: 'Dashboard', icon: House },
     { id: 'daily', label: 'Daily tasks', icon: ListChecks },
     { id: 'planner', label: 'Planner', icon: CalendarDays },
     { id: 'diary', label: 'Diary', icon: BookOpen },
+    { id: 'profile', label: 'My profile', icon: UserRound, mobileOnly: true },
   ]
 
   return (
@@ -116,11 +158,13 @@ function Sidebar({ view, setView, openAdd }) {
         <span>Ninaivodu</span>
       </button>
       <nav className="main-nav" aria-label="Main navigation">
-        {items.map(({ id, label, icon: Icon }) => (
+        {items.map(({ id, label, icon: Icon, mobileOnly }) => (
           <button
             key={id}
-            className={`nav-item ${view === id ? 'active' : ''}`}
+            className={`nav-item ${mobileOnly ? 'mobile-profile-item' : ''} ${view === id ? 'active' : ''}`}
             onClick={() => setView(id)}
+            aria-label={label}
+            aria-current={view === id ? 'page' : undefined}
           >
             <Icon size={21} strokeWidth={1.8} />
             <span>{label}</span>
@@ -131,6 +175,20 @@ function Sidebar({ view, setView, openAdd }) {
         <Plus size={22} />
         <span>Add task</span>
       </button>
+      <div className="sidebar-bottom">
+        <button
+          className={`sidebar-profile-link ${view === 'profile' ? 'active' : ''}`}
+          type="button"
+          onClick={() => setView('profile')}
+          aria-current={view === 'profile' ? 'page' : undefined}
+        >
+          <UserAvatar user={user} className="sidebar-profile-avatar" />
+          <span>
+            <strong>My profile</strong>
+            <small>{user.display_name}</small>
+          </span>
+        </button>
+      </div>
     </aside>
   )
 }
@@ -525,14 +583,15 @@ function AddTaskModal({ close, addTask, today }) {
   )
 }
 
-function ProfileModal({
+function ProfilePage({
   user,
   preferences,
-  close,
   saveProfile,
   savePreferences,
   saveAvatar,
   removeAvatar,
+  toggleTheme,
+  logout,
 }) {
   const [displayName, setDisplayName] = useState(user.display_name)
   const [bio, setBio] = useState(user.bio || '')
@@ -543,23 +602,59 @@ function ProfileModal({
   const [removingAvatar, setRemovingAvatar] = useState(false)
   const [profileError, setProfileError] = useState('')
   const [profileNotice, setProfileNotice] = useState('')
+  const [cropSource, setCropSource] = useState('')
+  const [crop, setCrop] = useState({ x: 0, y: 0 })
+  const [zoom, setZoom] = useState(1)
+  const [croppedAreaPixels, setCroppedAreaPixels] = useState(null)
   const avatarInputRef = useRef(null)
 
-  async function uploadAvatar(event) {
+  useEffect(() => {
+    if (!cropSource) return undefined
+    return () => URL.revokeObjectURL(cropSource)
+  }, [cropSource])
+
+  function selectAvatarFile(event) {
     const file = event.target.files?.[0]
     if (!file) return
+    setProfileError('')
+    setProfileNotice('')
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setProfileError('Choose a JPG, PNG, or WebP image.')
+      event.target.value = ''
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setProfileError('Choose an image that is 5 MB or smaller.')
+      event.target.value = ''
+      return
+    }
+    setCrop({ x: 0, y: 0 })
+    setZoom(1)
+    setCroppedAreaPixels(null)
+    setCropSource(URL.createObjectURL(file))
+    event.target.value = ''
+  }
+
+  async function uploadCroppedAvatar() {
+    if (!cropSource || !croppedAreaPixels || savingAvatar) return
     setSavingAvatar(true)
     setProfileError('')
     setProfileNotice('')
     try {
+      const file = await cropImageToFile(cropSource, croppedAreaPixels)
       await saveAvatar(file)
+      setCropSource('')
       setProfileNotice('Profile picture updated.')
     } catch (requestError) {
       setProfileError(requestError.message)
     } finally {
       setSavingAvatar(false)
-      event.target.value = ''
     }
+  }
+
+  function cancelAvatarCrop() {
+    setCropSource('')
+    setCroppedAreaPixels(null)
   }
 
   async function clearAvatar() {
@@ -611,53 +706,96 @@ function ProfileModal({
   }
 
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && close()}>
-      <section className="modal profile-modal" role="dialog" aria-modal="true" aria-labelledby="profile-title">
-        <header>
+    <main className="content profile-page">
+      <header className="page-header profile-page-header">
           <div>
             <p className="eyebrow">Your account</p>
-            <h2 id="profile-title">Profile</h2>
+            <h1 id="profile-title">My profile</h1>
           </div>
-          <button type="button" className="icon-button" onClick={close} aria-label="Close profile"><X /></button>
-        </header>
+      </header>
+      <section className="profile-page-card" aria-labelledby="profile-title">
         {profileError && <p className="error-message" role="alert">{profileError}</p>}
         {profileNotice && <p className="success-message" role="status">{profileNotice}</p>}
         <section className="profile-picture-panel" aria-label="Profile picture">
-          <UserAvatar user={user} className="profile-picture-avatar" />
-          <div className="profile-picture-details">
-            <h3>Profile picture</h3>
-            <p>JPG, PNG, or WebP up to 5 MB.</p>
-            <div className="profile-picture-actions">
-              <button
-                className="outline-button"
-                type="button"
-                onClick={() => avatarInputRef.current?.click()}
-                disabled={savingAvatar || removingAvatar}
-              >
-                <Camera size={16} />
-                {savingAvatar ? 'Uploading…' : user.avatar_url ? 'Change photo' : 'Add photo'}
-              </button>
-              {user.avatar_url && (
+          <div className="profile-picture-summary">
+            <UserAvatar user={user} className="profile-picture-avatar" />
+            <div className="profile-picture-details">
+              <h3>Profile picture</h3>
+              <p>JPG, PNG, or WebP up to 5 MB.</p>
+              <div className="profile-picture-actions">
                 <button
                   className="outline-button"
                   type="button"
-                  onClick={clearAvatar}
+                  onClick={() => avatarInputRef.current?.click()}
                   disabled={savingAvatar || removingAvatar}
                 >
-                  <Trash2 size={16} />
-                  {removingAvatar ? 'Removing…' : 'Remove'}
+                  <Camera size={16} />
+                  {user.avatar_url ? 'Change photo' : 'Add photo'}
                 </button>
-              )}
+                {user.avatar_url && (
+                  <button
+                    className="outline-button"
+                    type="button"
+                    onClick={clearAvatar}
+                    disabled={savingAvatar || removingAvatar}
+                  >
+                    <Trash2 size={16} />
+                    {removingAvatar ? 'Removing…' : 'Remove'}
+                  </button>
+                )}
+              </div>
             </div>
-            <input
-              ref={avatarInputRef}
-              className="avatar-file-input"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              onChange={uploadAvatar}
-              aria-label="Choose a profile picture"
-            />
           </div>
+          <input
+            ref={avatarInputRef}
+            className="avatar-file-input"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            onChange={selectAvatarFile}
+            aria-label="Choose a profile picture"
+          />
+          {cropSource && (
+            <div className="avatar-crop-editor" aria-label="Crop your profile picture">
+              <div className="avatar-crop-stage">
+                <Cropper
+                  image={cropSource}
+                  crop={crop}
+                  zoom={zoom}
+                  aspect={1}
+                  cropShape="round"
+                  showGrid
+                  onCropChange={setCrop}
+                  onZoomChange={setZoom}
+                  onCropComplete={(_area, areaPixels) => setCroppedAreaPixels(areaPixels)}
+                />
+              </div>
+              <label className="avatar-zoom-control">
+                Zoom
+                <input
+                  type="range"
+                  min={1}
+                  max={3}
+                  step={0.05}
+                  value={zoom}
+                  onChange={(event) => setZoom(Number(event.target.value))}
+                  aria-label="Zoom profile picture"
+                />
+              </label>
+              <div className="avatar-crop-actions">
+                <button className="outline-button" type="button" onClick={cancelAvatarCrop} disabled={savingAvatar}>
+                  Cancel
+                </button>
+                <button
+                  className="primary-button"
+                  type="button"
+                  onClick={uploadCroppedAvatar}
+                  disabled={savingAvatar || !croppedAreaPixels}
+                >
+                  {savingAvatar ? 'Saving photo…' : 'Use photo'}
+                </button>
+              </div>
+            </div>
+          )}
         </section>
         <form className="profile-form" onSubmit={submitProfile}>
           <label>
@@ -702,8 +840,25 @@ function ProfileModal({
             {savingEmoji ? 'Saving…' : 'Save icon'}
           </button>
         </form>
+        <section className="profile-settings-group" aria-label="App settings">
+          <h3>Appearance</h3>
+          <button className="profile-setting-row" type="button" onClick={toggleTheme}>
+            <span>
+              <strong>Dark theme</strong>
+              <small>{preferences.dark_theme ? 'On' : 'Off'}</small>
+            </span>
+            {preferences.dark_theme ? <Sun size={19} /> : <Moon size={19} />}
+          </button>
+        </section>
+        <section className="profile-settings-group profile-account-group" aria-label="Account actions">
+          <h3>Account</h3>
+          <button className="profile-signout-button" type="button" onClick={() => logout()}>
+            <LogOut size={18} />
+            <span>Sign out</span>
+          </button>
+        </section>
       </section>
-    </div>
+    </main>
   )
 }
 
@@ -713,7 +868,9 @@ function AuthScreen({ onAuthenticated, error, setError }) {
   const [password, setPassword] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [verificationPending, setVerificationPending] = useState(false)
+  const [passwordResetPending, setPasswordResetPending] = useState(false)
   const [verificationCode, setVerificationCode] = useState('')
+  const [newPassword, setNewPassword] = useState('')
   const [verificationNotice, setVerificationNotice] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -779,23 +936,103 @@ function AuthScreen({ onAuthenticated, error, setError }) {
     }
   }
 
+  async function startPasswordReset() {
+    if (submitting) return
+    setError('')
+    setVerificationNotice('')
+    if (!email.trim()) {
+      setError('Enter your email address first.')
+      return
+    }
+    setSubmitting(true)
+    try {
+      const result = await api.forgotPassword({ email })
+      setVerificationCode('')
+      setNewPassword('')
+      setPasswordResetPending(true)
+      setVerificationNotice(result.message)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function resendPasswordResetCode() {
+    if (submitting) return
+    setError('')
+    setVerificationNotice('')
+    setSubmitting(true)
+    try {
+      const result = await api.forgotPassword({ email })
+      setVerificationCode('')
+      setVerificationNotice(result.message)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function submitPasswordReset(event) {
+    event.preventDefault()
+    if (submitting) return
+    setError('')
+    setVerificationNotice('')
+    setSubmitting(true)
+    try {
+      const result = await api.resetPassword({
+        email,
+        code: verificationCode,
+        new_password: newPassword,
+      })
+      setPasswordResetPending(false)
+      setVerificationCode('')
+      setNewPassword('')
+      setPassword('')
+      setMode('login')
+      setVerificationNotice(result.message)
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   return (
     <main className="auth-shell">
-      <form className="auth-card" onSubmit={verificationPending ? verifyEmail : submit}>
+      <form
+        className="auth-card"
+        onSubmit={passwordResetPending ? submitPasswordReset : verificationPending ? verifyEmail : submit}
+      >
         <span className="auth-brand">
           <img src="/ninaivodu-logo.png" alt="" />
           <span>Ninaivodu</span>
         </span>
         <p className="eyebrow">
-          {verificationPending ? 'Verify your email' : mode === 'login' ? 'Welcome back' : 'Start planning'}
+          {verificationPending
+            ? 'Verify your email'
+            : passwordResetPending
+              ? 'Account recovery'
+              : mode === 'login'
+                ? 'Welcome back'
+                : 'Start planning'}
         </p>
         <h1>
-          {verificationPending ? 'Enter your code' : mode === 'login' ? 'Sign in' : 'Create your account'}
+          {verificationPending
+            ? 'Enter your code'
+            : passwordResetPending
+              ? 'Reset your password'
+              : mode === 'login'
+                ? 'Sign in'
+                : 'Create your account'}
         </h1>
         <p className="auth-description">
           {verificationPending
             ? `Enter the 6-digit code sent to ${email}. It expires in 10 minutes.`
-            : 'Your plans, tasks, and daily progress in one place.'}
+            : passwordResetPending
+              ? `Enter the reset code sent to ${email}, then choose a new password.`
+              : 'Your plans, tasks, and daily progress in one place.'}
         </p>
         {error && <p className="error-message" role="alert">{error}</p>}
         {verificationNotice && <p className="success-message" role="status">{verificationNotice}</p>}
@@ -805,9 +1042,9 @@ function AuthScreen({ onAuthenticated, error, setError }) {
             <input required maxLength={30} autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
           </label>
         )}
-        {verificationPending ? (
+        {(verificationPending || passwordResetPending) && (
           <label>
-            Verification code
+            {passwordResetPending ? 'Password reset code' : 'Verification code'}
             <input
               required
               type="text"
@@ -819,22 +1056,69 @@ function AuthScreen({ onAuthenticated, error, setError }) {
               onChange={(event) => setVerificationCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
             />
           </label>
-        ) : (
-          <>
-            <label>
-              Email
-              <input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} />
-            </label>
-            <label>
-              Password
-              <input required minLength={8} type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} />
-            </label>
-          </>
+        )}
+        {!verificationPending && (
+          passwordResetPending ? (
+            <>
+              <label>
+                Email
+                <input type="email" autoComplete="email" value={email} readOnly />
+              </label>
+              <label>
+                New password
+                <input
+                  required
+                  minLength={8}
+                  maxLength={128}
+                  type="password"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                />
+              </label>
+            </>
+          ) : (
+            <>
+              <label>
+                Email
+                <input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} />
+              </label>
+              <label>
+                Password
+                <input required minLength={8} type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} />
+              </label>
+            </>
+          )
         )}
         <button className="primary-button auth-submit" type="submit" disabled={submitting}>
-          {submitting ? 'Please wait…' : verificationPending ? 'Verify email' : mode === 'login' ? 'Sign in' : 'Create account'}
+          {submitting
+            ? 'Please wait…'
+            : verificationPending
+              ? 'Verify email'
+              : passwordResetPending
+                ? 'Reset password'
+                : mode === 'login'
+                  ? 'Sign in'
+                  : 'Create account'}
         </button>
-        {verificationPending ? (
+        {passwordResetPending ? (
+          <>
+            <button className="auth-switch" type="button" onClick={resendPasswordResetCode} disabled={submitting}>
+              Resend reset code
+            </button>
+            <button
+              className="auth-switch"
+              type="button"
+              onClick={() => {
+                setError('')
+                setVerificationNotice('')
+                setPasswordResetPending(false)
+              }}
+            >
+              Back to sign in
+            </button>
+          </>
+        ) : verificationPending ? (
           <>
             <button className="auth-switch" type="button" onClick={resendVerificationCode} disabled={submitting}>
               Resend code
@@ -852,6 +1136,12 @@ function AuthScreen({ onAuthenticated, error, setError }) {
             </button>
           </>
         ) : (
+          <>
+            {mode === 'login' && (
+              <button className="auth-switch" type="button" onClick={startPasswordReset} disabled={submitting}>
+                Forgot password?
+              </button>
+            )}
           <button
             className="auth-switch"
             type="button"
@@ -862,6 +1152,7 @@ function AuthScreen({ onAuthenticated, error, setError }) {
           >
             {mode === 'login' ? 'New to Ninaivodu? Create an account' : 'Already have an account? Sign in'}
           </button>
+          </>
         )}
       </form>
     </main>
@@ -877,13 +1168,108 @@ export default function App() {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(Boolean(localStorage.getItem('ninaivodu_token')))
   const [addOpen, setAddOpen] = useState(false)
-  const [profileOpen, setProfileOpen] = useState(false)
   const [error, setError] = useState('')
+  const logoutRef = useRef(null)
   const today = useMemo(() => localDateString(), [])
+
+  const logout = useCallback((reason = '') => {
+    localStorage.removeItem('ninaivodu_token')
+    localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY)
+    setToken(null)
+    setUser(null)
+    setTasks([])
+    setDiaryEntries([])
+    setPreferences(DEFAULT_PREFERENCES)
+    setLoading(false)
+    setError(reason)
+  }, [])
+
+  useEffect(() => {
+    logoutRef.current = logout
+  }, [logout])
 
   useEffect(() => {
     document.documentElement.dataset.theme = preferences.dark_theme ? 'dark' : 'light'
   }, [preferences.dark_theme])
+
+  useEffect(() => {
+    if (!token || Capacitor.isNativePlatform()) return undefined
+
+    const storedActivity = Number(localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY))
+    let lastActivityAt = Number.isFinite(storedActivity) && storedActivity > 0
+      ? storedActivity
+      : Date.now()
+    let lastPersistedActivityAt = lastActivityAt
+    let timeoutId
+
+    function checkIdleTimeout() {
+      const sharedActivity = Number(localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY))
+      if (Number.isFinite(sharedActivity) && sharedActivity > lastActivityAt) {
+        lastActivityAt = sharedActivity
+      }
+
+      const remaining = BROWSER_IDLE_TIMEOUT_MS - (Date.now() - lastActivityAt)
+      if (remaining <= 0) {
+        logoutRef.current?.('You were signed out after 10 minutes of inactivity.')
+        return
+      }
+      timeoutId = window.setTimeout(checkIdleTimeout, remaining)
+    }
+
+    function recordActivity() {
+      lastActivityAt = Date.now()
+      if (lastActivityAt - lastPersistedActivityAt >= 5000) {
+        localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(lastActivityAt))
+        lastPersistedActivityAt = lastActivityAt
+      }
+      window.clearTimeout(timeoutId)
+      checkIdleTimeout()
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'visible') {
+        window.clearTimeout(timeoutId)
+        checkIdleTimeout()
+      }
+    }
+
+    function handleStorageChange(event) {
+      if (event.key === 'ninaivodu_token' && !event.newValue) {
+        logoutRef.current?.('You were signed out in another browser tab.')
+      } else if (event.key === LAST_ACTIVITY_STORAGE_KEY && event.newValue) {
+        const sharedActivity = Number(event.newValue)
+        if (Number.isFinite(sharedActivity)) {
+          lastActivityAt = Math.max(lastActivityAt, sharedActivity)
+          window.clearTimeout(timeoutId)
+          checkIdleTimeout()
+        }
+      }
+    }
+
+    function handlePageHide() {
+      localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(lastActivityAt))
+    }
+
+    localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(lastActivityAt))
+    checkIdleTimeout()
+    const activityEvents = ['pointerdown', 'pointermove', 'keydown', 'scroll', 'touchstart']
+    activityEvents.forEach((eventName) => {
+      window.addEventListener(eventName, recordActivity, { passive: true })
+    })
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    window.addEventListener('storage', handleStorageChange)
+    window.addEventListener('pagehide', handlePageHide)
+
+    return () => {
+      window.clearTimeout(timeoutId)
+      activityEvents.forEach((eventName) => {
+        window.removeEventListener(eventName, recordActivity)
+      })
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      window.removeEventListener('storage', handleStorageChange)
+      window.removeEventListener('pagehide', handlePageHide)
+    }
+  }, [token])
 
   useEffect(() => {
     if (!token) {
@@ -930,22 +1316,12 @@ export default function App() {
 
   function handleAuthenticated(nextToken, profile) {
     localStorage.setItem('ninaivodu_token', nextToken)
+    localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(Date.now()))
     setError('')
     setLoading(true)
+    setView('dashboard')
     setUser(profile)
     setToken(nextToken)
-  }
-
-  function logout() {
-    localStorage.removeItem('ninaivodu_token')
-    setToken(null)
-    setUser(null)
-    setTasks([])
-    setDiaryEntries([])
-    setPreferences(DEFAULT_PREFERENCES)
-    setProfileOpen(false)
-    setLoading(false)
-    setError('')
   }
 
   async function toggleTask(task) {
@@ -1035,7 +1411,16 @@ export default function App() {
   }
 
   if (loading) {
-    return <main className="loading-screen" aria-live="polite">Loading your planner…</main>
+    return (
+      <main className="loading-screen" aria-live="polite">
+        <div className="loading-panel" role="status" aria-label="Loading Ninaivodu">
+          <div className="loading-logo-ring">
+            <img className="loading-logo" src="/ninaivodu-logo.png" alt="" />
+          </div>
+          <p>Getting your space ready…</p>
+        </div>
+      </main>
+    )
   }
 
   if (!user) {
@@ -1049,11 +1434,16 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <Sidebar view={view} setView={setView} openAdd={() => setAddOpen(true)} />
+      <Sidebar
+        view={view}
+        setView={setView}
+        openAdd={() => setAddOpen(true)}
+        user={user}
+      />
       <div className="user-content">
         <div className="account-bar">
           {error && <p className="api-error" role="alert">{error}</p>}
-          <button className="account-name" type="button" onClick={() => setProfileOpen(true)}>
+          <button className="account-name" type="button" onClick={() => setView('profile')}>
             {user.display_name}
           </button>
           <button
@@ -1065,7 +1455,6 @@ export default function App() {
           >
             {preferences.dark_theme ? <Sun size={18} /> : <Moon size={18} />}
           </button>
-          <button className="logout-button" onClick={logout} aria-label="Sign out"><LogOut size={17} /> Sign out</button>
         </div>
         {view === 'dashboard' && (
           <Dashboard tasks={tasks} setView={setView} toggleTask={toggleTask} removeTask={removeTask} user={user} preferences={preferences} today={today} />
@@ -1075,18 +1464,19 @@ export default function App() {
         {view === 'diary' && (
           <DiaryPage entries={diaryEntries} today={today} onSave={saveDiaryEntry} onDelete={deleteDiaryEntry} />
         )}
-        {addOpen && <AddTaskModal close={() => setAddOpen(false)} addTask={addTask} today={today} />}
-        {profileOpen && (
-          <ProfileModal
+        {view === 'profile' && (
+          <ProfilePage
             user={user}
             preferences={preferences}
-            close={() => setProfileOpen(false)}
             saveProfile={saveProfile}
             savePreferences={savePreferences}
             saveAvatar={saveAvatar}
             removeAvatar={removeAvatar}
+            toggleTheme={toggleTheme}
+            logout={logout}
           />
         )}
+        {addOpen && <AddTaskModal close={() => setAddOpen(false)} addTask={addTask} today={today} />}
       </div>
     </div>
   )

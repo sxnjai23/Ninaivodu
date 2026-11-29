@@ -4,7 +4,7 @@ from urllib.error import HTTPError
 import pytest
 
 from app import email as email_module
-from app.email import EmailDeliveryError, send_verification_email
+from app.email import EmailDeliveryError, send_password_reset_email, send_verification_email
 
 
 class FakeResponse:
@@ -56,5 +56,23 @@ def test_brevo_api_error_returns_generic_delivery_error(monkeypatch):
 
     monkeypatch.setattr(email_module, "urlopen", reject_request)
 
-    with pytest.raises(EmailDeliveryError, match="Could not send the verification email"):
+    with pytest.raises(EmailDeliveryError, match="Could not send the email"):
         send_verification_email("person@example.com", "123456")
+
+
+def test_sends_password_reset_using_brevo_with_distinct_content(monkeypatch):
+    configure_brevo_api(monkeypatch)
+    requests = []
+    monkeypatch.setattr(
+        email_module,
+        "urlopen",
+        lambda request, timeout: (requests.append(request) or FakeResponse()),
+    )
+
+    send_password_reset_email("person@example.com", "654321")
+
+    payload = json.loads(requests[0].data)
+    assert payload["subject"] == "Reset your Ninaivodu password"
+    assert "654321" in payload["textContent"]
+    assert "Reset your password" in payload["htmlContent"]
+    assert "can only be used once" in payload["htmlContent"]
