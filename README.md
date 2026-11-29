@@ -1,4 +1,4 @@
-# Ninaivodu
+# Ninaivedu
 
 React task planner and private daily diary with a FastAPI backend.
 

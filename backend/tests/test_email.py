@@ -40,7 +40,7 @@ def test_sends_verification_email_using_brevo_api(monkeypatch):
     assert request.full_url == email_module.BREVO_EMAIL_API_URL
     assert timeout == 10
     assert headers["api-key"] == "test-api-key"
-    assert payload["sender"] == {"name": "Ninaivodu", "email": "verified@example.com"}
+    assert payload["sender"] == {"name": "Ninaivedu", "email": "verified@example.com"}
     assert payload["to"] == [{"email": "person@example.com"}]
     assert "123456" in payload["textContent"]
     assert "123456" in payload["htmlContent"]
@@ -72,7 +72,7 @@ def test_sends_password_reset_using_brevo_with_distinct_content(monkeypatch):
     send_password_reset_email("person@example.com", "654321")
 
     payload = json.loads(requests[0].data)
-    assert payload["subject"] == "Reset your Ninaivodu password"
+    assert payload["subject"] == "Reset your Ninaivedu password"
     assert "654321" in payload["textContent"]
     assert "Reset your password" in payload["htmlContent"]
     assert "can only be used once" in payload["htmlContent"]
